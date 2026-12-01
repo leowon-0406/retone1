@@ -139,8 +139,25 @@
   font-weight: 800;
 }
 .settings-fold > summary::-webkit-details-marker { display: none; }
-.settings-fold > summary::after { content: "⌄"; }
-.settings-fold[open] > summary::after { transform: rotate(180deg); }
+.settings-fold > summary::after {
+  content: "" / "";
+  flex: 0 0 28px;
+  height: 28px;
+  margin-inline-start: 12px;
+  border-radius: 50%;
+  color: #625d50;
+  background:
+    linear-gradient(currentColor, currentColor) center / 10px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 2px 10px no-repeat,
+    #f0ebe1;
+}
+.settings-fold[open] > summary::after {
+  background:
+    linear-gradient(currentColor, currentColor) center / 10px 2px no-repeat,
+    #e9edbb;
+}
+.dark .settings-fold > summary::after { color: #efebdf; background-color: #49483f; }
+.dark .settings-fold[open] > summary::after { background-color: #595d3b; }
 .settings-fold > .settings-fold-body { display: grid; gap: 8px; padding: 0 14px 14px; }
 .settings-fold > .settings-fold-body:empty { display: none; }
 .settings-fold > .settings-fold-body > button { min-height: 42px; padding: 8px 12px; border-radius: 10px; }
