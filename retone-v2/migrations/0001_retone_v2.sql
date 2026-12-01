@@ -172,3 +172,17 @@ ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_kind TEXT;
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_summary TEXT;
 ALTER TABLE retone_v2.agreements ADD COLUMN IF NOT EXISTS source_message_id UUID REFERENCES retone_v2.messages(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS agreement_source_unique ON retone_v2.agreements(source_message_id) WHERE source_message_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS retone_v2.room_reinvite_preferences (
+  room_id UUID REFERENCES retone_v2.rooms(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES retone_v2.users(id) ON DELETE CASCADE,
+  blocked BOOLEAN NOT NULL DEFAULT FALSE,
+  rejoined_at TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
+  paused_until TIMESTAMPTZ,
+  PRIMARY KEY (room_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS retone_v2.group_invite_blocks (
+  user_id UUID REFERENCES retone_v2.users(id) ON DELETE CASCADE,
+  inviter_id UUID REFERENCES retone_v2.users(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id,inviter_id)
+);

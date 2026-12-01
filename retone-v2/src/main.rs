@@ -2617,24 +2617,61 @@ async fn delete_message(
     });
     StatusCode::NO_CONTENT
 }
+#[derive(Deserialize)]
+struct LeaveRoomOptions {
+    block_reinvite: Option<bool>,
+}
+
 async fn leave_room(
     State(app): State<App>,
     Path(room_id): Path<Uuid>,
     headers: HeaderMap,
+    Query(options): Query<LeaveRoomOptions>,
 ) -> Result<StatusCode, StatusCode> {
     let user_id = require_user(&app, &headers).await?;
+    let mut tx = app
+        .db
+        .begin()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let group: bool =
+        sqlx::query_scalar("SELECT is_group FROM retone_v2.rooms WHERE id=$1 FOR UPDATE")
+            .bind(room_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .ok_or(StatusCode::NOT_FOUND)?;
     let removed = sqlx::query("DELETE FROM retone_v2.room_members WHERE room_id=$1 AND user_id=$2")
         .bind(room_id)
         .bind(user_id)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .rows_affected();
     if removed == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
-    let _ = sqlx::query("DELETE FROM retone_v2.rooms r WHERE r.id=$1 AND NOT EXISTS(SELECT 1 FROM retone_v2.room_members rm WHERE rm.room_id=r.id)")
-        .bind(room_id).execute(&app.db).await;
+    if group {
+        sqlx::query(
+            "INSERT INTO retone_v2.room_reinvite_preferences AS p(room_id,user_id,blocked)
+            VALUES($1,$2,$3) ON CONFLICT(room_id,user_id) DO UPDATE SET
+            blocked=p.blocked OR EXCLUDED.blocked,
+            paused_until=CASE WHEN (SELECT COUNT(*) FROM unnest(p.rejoined_at) AS t(at)
+                WHERE t.at > NOW()-INTERVAL '10 minutes') >= 2 THEN NOW()+INTERVAL '30 minutes'
+                ELSE p.paused_until END",
+        )
+        .bind(room_id)
+        .bind(user_id)
+        .bind(options.block_reinvite.unwrap_or(false))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    sqlx::query("DELETE FROM retone_v2.rooms r WHERE r.id=$1 AND NOT EXISTS(SELECT 1 FROM retone_v2.room_members rm WHERE rm.room_id=r.id)")
+        .bind(room_id).execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut data = app.data.write().await;
     if let Some(room) = data
         .rooms
@@ -2659,12 +2696,27 @@ async fn add_room_members(
         return Err(StatusCode::BAD_REQUEST);
     }
     let inviter_id = require_user(&app, &headers).await?;
+    let mut tx = app
+        .db
+        .begin()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let group: bool =
+        sqlx::query_scalar("SELECT is_group FROM retone_v2.rooms WHERE id=$1 FOR UPDATE")
+            .bind(room_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+    if !group {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let inviter_is_member: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM retone_v2.room_members WHERE room_id=$1 AND user_id=$2)",
     )
     .bind(room_id)
     .bind(inviter_id)
-    .fetch_one(&app.db)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if !inviter_is_member {
@@ -2679,7 +2731,7 @@ async fn add_room_members(
         "SELECT user_id FROM retone_v2.room_members WHERE room_id=$1",
     )
     .bind(room_id)
-    .fetch_all(&app.db)
+    .fetch_all(&mut *tx)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     // 중복 초대는 화면뿐 아니라 서버에서도 확실히 막습니다.
@@ -2692,7 +2744,7 @@ async fn add_room_members(
         )
         .bind(inviter_id)
         .bind(*invitee_id)
-        .fetch_one(&app.db)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         if !are_friends {
@@ -2700,21 +2752,17 @@ async fn add_room_members(
         }
     }
     for invitee_id in invitees {
-        sqlx::query(
-            "INSERT INTO retone_v2.room_members(room_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-        )
-        .bind(room_id)
-        .bind(invitee_id)
-        .execute(&app.db)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        add_group_invitee(&mut tx, room_id, invitee_id, inviter_id).await?;
     }
     let members: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM retone_v2.room_members WHERE room_id=$1")
             .bind(room_id)
-            .fetch_one(&app.db)
+            .fetch_one(&mut *tx)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if let Some(room) = app
         .data
         .write()
@@ -2726,6 +2774,33 @@ async fn add_room_members(
         room.members = members.min(255) as u8;
     }
     Ok(Json(serde_json::json!({ "members": members })))
+}
+async fn add_group_invitee(
+    tx: &mut sqlx::PgConnection,
+    room: Uuid,
+    user: Uuid,
+    inviter: Uuid,
+) -> Result<(), StatusCode> {
+    let inserted = sqlx::query("INSERT INTO retone_v2.room_members(room_id,user_id)
+        SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM retone_v2.group_invite_blocks WHERE user_id=$2 AND inviter_id=$3)
+        AND NOT EXISTS(SELECT 1 FROM retone_v2.room_reinvite_preferences WHERE room_id=$1 AND user_id=$2
+            AND (blocked OR paused_until > NOW())) ON CONFLICT DO NOTHING")
+        .bind(room).bind(user).bind(inviter).execute(&mut *tx).await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if inserted.rows_affected() == 0 {
+        return Err(StatusCode::CONFLICT);
+    }
+    sqlx::query(
+        "UPDATE retone_v2.room_reinvite_preferences SET rejoined_at=ARRAY(
+        SELECT t.at FROM unnest(rejoined_at) AS t(at) WHERE t.at > NOW()-INTERVAL '10 minutes'
+        ) || ARRAY[NOW()] WHERE room_id=$1 AND user_id=$2",
+    )
+    .bind(room)
+    .bind(user)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(())
 }
 async fn room_members(
     State(app): State<App>,
@@ -2742,6 +2817,64 @@ async fn room_members(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(members.into_iter().map(|id| id.to_string()).collect()))
+}
+async fn invite_controls(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let user = require_user(&app, &headers).await?;
+    let rooms = sqlx::query_as::<_, (Uuid, String)>("SELECT r.id,r.name FROM retone_v2.room_reinvite_preferences p JOIN retone_v2.rooms r ON r.id=p.room_id WHERE p.user_id=$1 AND p.blocked ORDER BY r.name")
+        .bind(user).fetch_all(&app.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let people = sqlx::query_as::<_, (Uuid, String)>("SELECT u.id,u.name FROM retone_v2.group_invite_blocks b JOIN retone_v2.users u ON u.id=b.inviter_id WHERE b.user_id=$1 ORDER BY u.name")
+        .bind(user).fetch_all(&app.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({"rooms": rooms, "people": people})))
+}
+async fn change_invite_control(
+    State(app): State<App>,
+    Path((kind, id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+) -> Result<StatusCode, StatusCode> {
+    let user = require_user(&app, &headers).await?;
+    let query = match (kind.as_str(), method) {
+        ("people", axum::http::Method::POST) if user != id => {
+            "INSERT INTO retone_v2.group_invite_blocks(user_id,inviter_id) SELECT $1,id FROM retone_v2.users WHERE id=$2 AND deleted_at IS NULL ON CONFLICT DO NOTHING"
+        }
+        ("people", axum::http::Method::DELETE) => {
+            "DELETE FROM retone_v2.group_invite_blocks WHERE user_id=$1 AND inviter_id=$2"
+        }
+        ("rooms", axum::http::Method::DELETE) => {
+            "UPDATE retone_v2.room_reinvite_preferences SET blocked=FALSE WHERE user_id=$1 AND room_id=$2"
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    sqlx::query(query)
+        .bind(user)
+        .bind(id)
+        .execute(&app.db)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn room_participants(
+    State(app): State<App>,
+    Path(room): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<(Uuid, String, bool)>>, StatusCode> {
+    let user = require_user(&app, &headers).await?;
+    require_room_member(&app, room, user).await?;
+    let rows = sqlx::query_as(
+        "SELECT u.id,u.name,b.inviter_id IS NOT NULL
+        FROM retone_v2.room_members m JOIN retone_v2.users u ON u.id=m.user_id
+        LEFT JOIN retone_v2.group_invite_blocks b ON b.user_id=$2 AND b.inviter_id=u.id
+        WHERE m.room_id=$1 AND u.id<>$2 AND u.deleted_at IS NULL ORDER BY u.name",
+    )
+    .bind(room)
+    .bind(user)
+    .fetch_all(&app.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(rows))
 }
 async fn create_room(
     State(app): State<App>,
@@ -2810,26 +2943,44 @@ async fn create_room(
         }
     }
     let room_uuid = Uuid::parse_str(&room.id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = app
+        .db
+        .begin()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     sqlx::query("INSERT INTO retone_v2.rooms(id,name,created_by,is_group) VALUES($1,$2,$3,$4)")
         .bind(room_uuid)
         .bind(&room.name)
         .bind(creator)
         .bind(!is_direct)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let _ = sqlx::query(
+    sqlx::query(
         "INSERT INTO retone_v2.room_members(room_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
     )
     .bind(room_uuid)
     .bind(creator)
-    .execute(&app.db)
-    .await;
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     for invitee in invitees {
         if let Ok(user_id) = Uuid::parse_str(&invitee) {
-            let _ = sqlx::query("INSERT INTO retone_v2.room_members(room_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING").bind(room_uuid).bind(user_id).execute(&app.db).await;
+            if is_direct {
+                sqlx::query("INSERT INTO retone_v2.room_members(room_id,user_id) VALUES($1,$2)")
+                    .bind(room_uuid)
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            } else {
+                add_group_invitee(&mut tx, room_uuid, user_id, creator).await?;
+            }
         }
     }
+    tx.commit()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     app.data.write().await.rooms.push(room.clone());
     Ok(Json(room))
 }
@@ -3394,6 +3545,12 @@ async fn main() {
         .route("/api/reflections/{id}", delete(delete_reflection))
         .route("/api/rooms/{id}/messages", get(messages).post(send))
         .route("/api/rooms/{id}/leave", delete(leave_room))
+        .route("/api/rooms/{id}/participants", get(room_participants))
+        .route("/api/invite-controls", get(invite_controls))
+        .route(
+            "/api/invite-controls/{kind}/{id}",
+            post(change_invite_control).delete(change_invite_control),
+        )
         .route("/api/rooms/{id}/insight", post(create_conversation_insight))
         .route(
             "/api/rooms/{room_id}/messages/{message_id}",

@@ -919,6 +919,42 @@ function roomSettings() {
   popup(
     `<div class="room-ai-settings"><span>이 채팅방만</span><h2>AI 도움 범위</h2><p>친한 친구 방은 최소 개입으로 두고, 중요한 방만 꼼꼼하게 설정할 수 있어요.</p><div class="room-ai-presets"><button class="${config.mode === "inherit" ? "selected" : ""}" onclick="setRoomAiMode('inherit')">내 기본 설정</button><button class="${config.mode === "off" ? "selected" : ""}" onclick="setRoomAiMode('off')">AI 끄기</button><button class="${config.mode === "light" ? "selected" : ""}" onclick="setRoomAiMode('light')">친한 사이 · 최소</button><button class="${config.mode === "careful" ? "selected" : ""}" onclick="setRoomAiMode('careful')">중요 대화 · 꼼꼼</button></div>${config.mode === "off" ? `<small>이 방에서는 전송 검사와 AI 제안을 하지 않아요.</small>` : `<div class="room-ai-checks">${checks.map(([key, label]) => `<label><input type="checkbox" ${config.checks[key] !== false ? "checked" : ""} onchange="toggleRoomAiCheck('${key}',this.checked)"><span>${label}</span></label>`).join("")}</div>`}<button class="room-muted-action" onclick="toggleRoomMute()">${muted ? "이 채팅방 알림 켜기" : "이 채팅방 알림 끄기"}</button><button class="danger-action" onclick="leaveRoom()">채팅방 나가기</button></div>`,
   );
+  if (data.rooms.find((item) => item.id === roomId)?.is_group) {
+    document.querySelector(".room-ai-settings .room-muted-action")?.insertAdjacentHTML("beforebegin",
+      '<button type="button" class="room-muted-action" onclick="openRoomParticipants()">참여자 · 초대 차단</button>');
+  }
+}
+async function openRoomParticipants() {
+  const room = roomId;
+  try {
+    const people = await api(`/api/rooms/${room}/participants`);
+    if (roomId !== room) return;
+    popup(`<div class="invite-friends-card"><h2>단톡방 참여자</h2><p>선택한 사람이 보내는 단톡방 초대를 차단할 수 있어요.</p><div class="invite-list">${people.map(([id, name, blocked]) => `<div><b>${esc(name)}</b><button type="button" onclick="saveInviteControl('people','${id}',${blocked},'room',this)">${blocked ? "초대 차단 해제" : "이 사람의 초대 받지 않기"}</button></div>`).join("") || "다른 참여자가 없어요."}</div><button onclick="roomSettings()">돌아가기</button></div>`);
+  } catch {
+    alert("참여자 목록을 불러오지 못했어요.");
+  }
+}
+async function openInviteControls() {
+  try {
+    const { rooms, people } = await api("/api/invite-controls");
+    const list = (items, kind) => items.map(([id, name]) => `<div><b>${esc(name)}</b><button type="button" onclick="saveInviteControl('${kind}','${id}',true,'settings',this)">차단 해제</button></div>`).join("") || "<p>차단한 항목이 없어요.</p>";
+    popup(`<div class="invite-friends-card"><h2>단톡방 초대 차단</h2><div class="invite-list"><strong>차단한 단톡방</strong>${list(rooms,"rooms")}<strong>차단한 사람</strong>${list(people,"people")}</div><button onclick="closePopup()">닫기</button></div>`);
+  } catch {
+    alert("초대 차단 목록을 불러오지 못했어요.");
+  }
+}
+async function saveInviteControl(kind, id, remove, source, button) {
+  button.disabled = true;
+  try {
+    await api(`/api/invite-controls/${kind}/${id}`, {method: remove ? "DELETE" : "POST"});
+    if (!button.isConnected) return;
+    if (source === "room") await openRoomParticipants();
+    else await openInviteControls();
+  } catch {
+    alert("초대 차단 설정을 저장하지 못했어요.");
+  } finally {
+    button.disabled = false;
+  }
 }
 function setRoomAiMode(mode) {
   const config = roomAiConfig();
@@ -939,14 +975,23 @@ function toggleRoomMute() {
   closePopup();
   openRoom(roomId);
 }
-async function leaveRoom() {
-  if (!confirm("채팅방을 나갈까요? 나가면 이 방의 메시지를 더 볼 수 없어요.")) return;
+function leaveRoom() {
+  const room = roomId;
+  const group = data.rooms.find((item) => item.id === room)?.is_group;
+  popup(`<div class="invite-friends-card"><h2>채팅방을 나갈까요?</h2><p>나가면 이 방의 메시지를 더 볼 수 없어요.</p>${group ? '<div class="invite-list"><label><input id="block-room-reinvite" type="checkbox"> 이 단톡방에 다시 참여하지 않기</label></div>' : ""}<div class="modal-actions"><button class="quiet" onclick="roomSettings()">취소</button><button class="danger-action" onclick="confirmLeaveRoom('${room}',this)">나가기</button></div></div>`);
+}
+async function confirmLeaveRoom(room, button) {
+  button.disabled = true;
+  const blocked = Boolean(document.querySelector("#block-room-reinvite")?.checked);
   try {
-    await api(`/api/rooms/${roomId}/leave?user_id=${encodeURIComponent(signedInId)}`, { method: "DELETE" });
-    localStorage.removeItem(roomPreferenceKey("left", roomId));
-    closePopup();
-    home();
+    await api(`/api/rooms/${room}/leave?block_reinvite=${blocked}`, { method: "DELETE" });
+    localStorage.removeItem(roomPreferenceKey("left", room));
+    if (roomId === room) {
+      closePopup();
+      home();
+    }
   } catch {
+    button.disabled = false;
     alert("채팅방을 나가지 못했어요. 잠시 후 다시 시도해주세요.");
   }
 }
@@ -1209,6 +1254,8 @@ function renderDetailedAiSettings() {
   const actions = document.querySelector("#settings-app-actions");
   if (actions)
     actions.innerHTML = `<section class="settings-actions"><button class="theme-toggle" onclick="toggleTheme()">${document.body.classList.contains("dark") ? "☀️ 라이트 모드" : "🌙 다크 모드"}</button><button class="notification-toggle" onclick="toggleBrowserNotifications()">${browserNotificationsEnabled() ? "🔔 새 메시지 알림 켬" : "🔕 새 메시지 알림 켜기"}</button><button class="danger-action" onclick="openDeleteAccount()">회원 탈퇴</button></section>`;
+  actions?.querySelector(".settings-actions")?.insertAdjacentHTML("beforeend",
+    '<button class="notification-toggle" onclick="openInviteControls()">단톡방 초대 차단 관리</button>');
 }
 async function checkAiConnection() {
   popup(`<div class="ai-check info analysis-loading"><div class="thinking-loader" aria-label="OpenAI 연결 확인 중"><i></i><i></i><i></i></div><span>AI 연결 확인</span><h2>OpenAI와 연결되는지 확인하고 있어요</h2></div>`);
@@ -2329,7 +2376,7 @@ async function addFriendsToCurrentRoom(inviteeIds) {
     closePopup();
     openRoom(roomId);
   } catch (error) {
-    alert("친구를 초대하지 못했어요. 친구 상태와 채팅방 참여 상태를 다시 확인해주세요.");
+    alert(error.status === 409 ? "현재 초대할 수 없는 사람이 선택되어 있어요. 초대할 사람을 다시 골라주세요." : "친구를 초대하지 못했어요. 친구 상태와 채팅방 참여 상태를 다시 확인해주세요.");
   }
 }
 async function createGroupFromDirect() {
