@@ -546,8 +546,8 @@ fn user_out(
     }
 }
 
-async fn health() -> Json<serde_json::Value> {
-    let storage = prepare_storage().await.is_some();
+async fn health(State(app): State<App>) -> Json<serde_json::Value> {
+    let storage = sqlx::query("SELECT 1").execute(&app.db).await.is_ok();
     Json(
         serde_json::json!({"ok":true,"runtime":"rust","storage":storage,"version":"v2-foundation"}),
     )
@@ -3427,19 +3427,30 @@ async fn delete_reflection(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn prepare_storage() -> Option<PgPool> {
-    let url = env::var("DATABASE_URL").ok()?;
+async fn prepare_storage() -> Result<PgPool, String> {
+    fn storage_error(stage: &str, error: sqlx::Error) -> String {
+        // Keep credentials and database error details out of deployment logs.
+        match error.as_database_error().and_then(|error| error.code()) {
+            Some(code) => format!("{stage} failed (SQLSTATE {code})"),
+            None => format!("{stage} failed"),
+        }
+    }
+    let url =
+        env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is missing or invalid".to_string())?;
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&url)
         .await
-        .ok()?;
+        .map_err(|error| storage_error("Database connection", error))?;
     let migration = include_str!("../migrations/0001_retone_v2.sql");
-    if sqlx::raw_sql(migration).execute(&pool).await.is_err() {
-        return None;
-    }
-    ensure_friend_codes(&pool).await.ok()?;
-    Some(pool)
+    sqlx::raw_sql(migration)
+        .execute(&pool)
+        .await
+        .map_err(|error| storage_error("Database migration", error))?;
+    ensure_friend_codes(&pool)
+        .await
+        .map_err(|_| "Friend-code initialization failed".to_string())?;
+    Ok(pool)
 }
 async fn restore_data(db: &PgPool) -> Data {
     let rooms = sqlx::query_as::<_, (Uuid, String, i64, bool, bool, String, i64)>("SELECT r.id,r.name,(SELECT COUNT(*) FROM retone_v2.room_members rm WHERE rm.room_id=r.id),r.is_group,EXISTS(SELECT 1 FROM retone_v2.messages m WHERE m.room_id=r.id AND m.deleted_at IS NULL),COALESCE((SELECT COALESCE(NULLIF(m.body,''),CASE WHEN m.image_url IS NOT NULL THEN '사진을 보냈어요' END) FROM retone_v2.messages m WHERE m.room_id=r.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1),'새 대화를 시작해 보세요.'),FLOOR(EXTRACT(EPOCH FROM COALESCE((SELECT MAX(m.created_at) FROM retone_v2.messages m WHERE m.room_id=r.id AND m.deleted_at IS NULL),r.created_at))*1000)::BIGINT FROM retone_v2.rooms r ORDER BY 7 DESC")
@@ -3480,7 +3491,13 @@ async fn restore_data(db: &PgPool) -> Data {
 
 #[tokio::main]
 async fn main() {
-    let db = prepare_storage().await.expect("DATABASE_URL is required");
+    let db = match prepare_storage().await {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!("Re:Tone startup: {error}");
+            std::process::exit(1);
+        }
+    };
     let restored = restore_data(&db).await;
     let app_state = App {
         db,
