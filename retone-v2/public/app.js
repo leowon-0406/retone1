@@ -1013,6 +1013,7 @@ async function startDirect(name, inviteeId = "") {
   }
 }
 function settings() {
+  const openSection = document.querySelector(".settings-fold[open]")?.dataset.section;
   roomLoadVersion += 1;
   stopRoomPolling();
   roomId = null;
@@ -1047,7 +1048,22 @@ function settings() {
     );
   }
   renderDetailedAiSettings();
+  for (const [selector, title] of [
+    [".settings-profile-card", "프로필"],
+    [".settings-page > .ai-preferences", "AI 대화 도움"],
+  ]) {
+    const content = document.querySelector(selector);
+    if (!content) continue;
+    content.insertAdjacentHTML("beforebegin", settingsFold(title, ""));
+    content.previousElementSibling.append(content);
+  }
+  for (const fold of document.querySelectorAll(".settings-fold")) {
+    fold.open = fold.dataset.section === openSection;
+  }
   startInboxPolling(data);
+}
+function settingsFold(title, content) {
+  return `<details class="settings-fold" name="account-settings" data-section="${escAttr(title)}"><summary>${esc(title)}</summary><div class="settings-fold-body">${content}</div></details>`;
 }
 async function renderAdminUsers() {
   const root = document.querySelector("#admin-users-list");
@@ -1252,10 +1268,15 @@ function renderDetailedAiSettings() {
     group.open = keepGroupsOpen.has(group.querySelector("summary b")?.textContent);
   });
   const actions = document.querySelector("#settings-app-actions");
-  if (actions)
-    actions.innerHTML = `<section class="settings-actions"><button class="theme-toggle" onclick="toggleTheme()">${document.body.classList.contains("dark") ? "☀️ 라이트 모드" : "🌙 다크 모드"}</button><button class="notification-toggle" onclick="toggleBrowserNotifications()">${browserNotificationsEnabled() ? "🔔 새 메시지 알림 켬" : "🔕 새 메시지 알림 켜기"}</button><button class="danger-action" onclick="openDeleteAccount()">회원 탈퇴</button></section>`;
-  actions?.querySelector(".settings-actions")?.insertAdjacentHTML("beforeend",
-    '<button class="notification-toggle" onclick="openInviteControls()">단톡방 초대 차단 관리</button>');
+  if (actions && !actions.hasChildNodes()) {
+    actions.innerHTML = [
+      settingsFold("화면", `<button class="theme-toggle" onclick="toggleTheme()">${document.body.classList.contains("dark") ? "라이트 모드로 전환" : "다크 모드로 전환"}</button>`),
+      settingsFold("알림", `<button class="notification-toggle" onclick="toggleBrowserNotifications()">${browserNotificationsEnabled() ? "새 메시지 알림 켜짐" : "새 메시지 알림 켜기"}</button>`),
+      settingsFold("단톡방 초대", '<button class="notification-toggle" onclick="openInviteControls()">초대 차단 관리</button>'),
+      settingsFold("계정", '<button class="notification-toggle" onclick="logout()">로그아웃</button><button class="danger-action" onclick="openDeleteAccount()">회원 탈퇴</button>'),
+    ].join("");
+    document.querySelector(".settings-page > .settings-logout")?.remove();
+  }
 }
 async function checkAiConnection() {
   popup(`<div class="ai-check info analysis-loading"><div class="thinking-loader" aria-label="OpenAI 연결 확인 중"><i></i><i></i><i></i></div><span>AI 연결 확인</span><h2>OpenAI와 연결되는지 확인하고 있어요</h2></div>`);
