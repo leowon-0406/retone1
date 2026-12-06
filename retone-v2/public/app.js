@@ -1593,7 +1593,7 @@ async function queueContextToneCheck(room, messageId) {
     } else if (roomId === room && (result.verdict === "WARN" || result.alignment_hint)) {
       await refreshRoom(room);
     }
-    if (roomId === room) setAiStatus(result.alignment_hint ? "약속·계획 말맞춤 카드를 준비했어요" : result.verdict === "WARN" ? "맥락을 확인한 제안이 있어요" : "맥락 확인 완료");
+    if (roomId === room) setAiStatus(activeAlignmentMessage(currentRoomMessages)?.id === messageId ? "약속·계획 말맞춤 카드를 준비했어요" : result.verdict === "WARN" ? "맥락을 확인한 제안이 있어요" : "맥락 확인 완료");
   } catch (error) {
     if (roomId === room) setAiStatus(error.status === 502 || error.status === 503 ? "AI 연결을 확인해주세요" : "맥락 확인을 잠시 후 다시 시도할게요");
   } finally {
@@ -1844,15 +1844,40 @@ function setQuickDate(inputId, offset) {
 function viewInsight(item) {
   return `<article class="insight-card"><span>✦ 대화 흐름 말맞춤 · ${esc(item.topic || "대화 흐름")}</span><b>${esc(item.summary)}</b><p><strong>엇갈린 지점</strong> ${esc(item.reason)}</p><p><strong>이렇게 풀어볼까요?</strong> ${esc(item.suggestion)}</p><button onclick="openConflictGuide()">갈등 전환 모드 열기</button></article>`;
 }
+function alignmentTexts(message) {
+  return [message.body, message.alignment_summary]
+    .map(text => (text || "").normalize("NFKC").toLowerCase().replace(/\s/g, "").replace(/[.!?…]+$/u, ""))
+    .filter(Boolean);
+}
+function alignmentDismissal(messages) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(roomPreferenceKey("alignment-dismissal", roomId)) || "null");
+    if (Number.isFinite(saved?.through) && Array.isArray(saved.texts)) return saved;
+  } catch {}
+  // Honor dismissals made before the room-level marker was added.
+  const legacy = [...messages].reverse().find(item => item.mine && localStorage.getItem(`retone-alignment-dismissed-${item.id}`) === "1");
+  return legacy ? {through: legacy.created, texts: alignmentTexts(legacy)} : null;
+}
+function activeAlignmentMessage(messages) {
+  if (activeAiIntervention() === "off" || aiDetails()["말맞춤 카드"] === "끄기") return null;
+  const dismissal = alignmentDismissal(messages);
+  // Compare exact normalized text while the dismissed topic is still in the AI's recent context.
+  const firstNewIndex = dismissal ? messages.findIndex(item => item.created > dismissal.through) : -1;
+  const savedCards = new Set([...(data.appointments || []), ...(data.agreements || [])].map(card => card.source_message_id));
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const item = messages[index];
+    if (!item.mine || !item.alignment_hint || savedCards.has(item.id)) continue;
+    if (localStorage.getItem(`retone-alignment-dismissed-${item.id}`) === "1") continue;
+    if (dismissal) {
+      if (item.created <= dismissal.through) continue;
+      if (index - firstNewIndex < 14 && alignmentTexts(item).some(text => dismissal.texts.includes(text))) continue;
+    }
+    return item;
+  }
+  return null;
+}
 function alignmentCard(messages) {
-  if (aiDetails()["말맞춤 카드"] === "끄기") return "";
-  const message = [...messages]
-    .reverse()
-    .find(
-      (item) =>
-        item.mine && item.alignment_hint && !(data.appointments || []).some(a=>a.source_message_id === item.id) && !(data.agreements || []).some(a=>a.source_message_id === item.id) &&
-        localStorage.getItem(`retone-alignment-dismissed-${item.id}`) !== "1",
-    );
+  const message = activeAlignmentMessage(messages);
   if (!message) return "";
   const planning = message.alignment_kind === "plan";
   const title = planning ? "함께할 일을 계획하는 대화 같아요." : "약속을 정하는 대화 같아요.";
@@ -1861,8 +1886,16 @@ function alignmentCard(messages) {
   return `<article class="alignment-card"><span>✦ 말맞춤 제안 · ${planning ? "계획" : "약속"}</span><b>${title}</b><p>‘${esc(summary)}’ — ${help}</p><div><button onclick="openAlignmentCard('${message.id}')">${planning ? "계획 카드 만들기" : "약속 카드 만들기"}</button><button class="quiet" onclick="dismissAlignment('${message.id}')">나중에</button></div></article>`;
 }
 function dismissAlignment(id) {
-  localStorage.setItem(`retone-alignment-dismissed-${id}`, "1");
-  openRoom(roomId);
+  const message = currentRoomMessages.find(item => item.id === id && item.mine);
+  if (!message || !roomId) return;
+  const through = currentRoomMessages.reduce((latest, item) => Math.max(latest, item.created), message.created);
+  const previous = alignmentDismissal(currentRoomMessages);
+  const previousInContext = previous && currentRoomMessages.filter(item => item.created > previous.through).length <= 14;
+  const texts = [...new Set([...(previousInContext ? previous.texts : []), ...alignmentTexts(message)])].slice(-28);
+  localStorage.setItem(roomPreferenceKey("alignment-dismissal", roomId), JSON.stringify({
+    through, texts,
+  }));
+  updateFragment("#alignment-slot", alignmentCard(currentRoomMessages));
 }
 function openAlignmentCard(id) {
   const message = currentRoomMessages.find((item) => item.id === id);
