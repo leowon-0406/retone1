@@ -163,3 +163,29 @@
 .settings-fold > .settings-fold-body > button { min-height: 42px; padding: 8px 12px; border-radius: 10px; }
 .settings-fold > .settings-card { margin: 0 12px 12px; }
 .dark .settings-fold { background: #31322c; }
+
+.fact-finding blockquote {
+  margin: 12px 0;
+  padding: 10px 13px;
+  border-inline-start: 3px solid var(--line);
+  background: var(--soft);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 9rem;
+  overflow: auto;
+}
+.fact-finding .fact-sources a {
+  padding: 12px;
+  gap: 4px 10px;
+  border-color: var(--line);
+  background: var(--soft);
+  color: var(--text);
+}
+.fact-finding .fact-sources a:hover { border-color: currentColor; }
+.fact-finding .fact-sources a b { grid-column: 1; white-space: normal; overflow-wrap: anywhere; }
+.fact-finding .fact-sources a small { color: var(--muted); overflow-wrap: anywhere; }
+.fact-finding .fact-sources a span { white-space: nowrap; align-self: center; }
+.dark .fact-finding blockquote, .dark .fact-finding .fact-sources a { background: #35372d; border-color: #575a48; }
+.dark .fact-finding .fact-sources a span { color: #e0e69d; }
+.fact-finding #fact-check-status:not(:empty) { color: var(--text); font-size: 12px; }

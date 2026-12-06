@@ -44,14 +44,14 @@ let aiSavedResults = (() => {
 })();
 let factFindings = (() => {
   try {
-    return JSON.parse(localStorage.getItem("retone-citations-v3") || "{}");
+    return JSON.parse(localStorage.getItem("retone-citations-v4") || "{}");
   } catch {
     return {};
   }
 })();
-const factChecksInFlight = new Set();
+const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 3;
+const FACT_FINDING_VERSION = 4;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1486,43 +1486,56 @@ async function confirmResetAvatar() {
     popup(`<div class="ai-check warn"><h2>프로필 사진을 초기화하지 못했어요</h2><p>연결 상태를 확인한 뒤 다시 시도해주세요.</p><button onclick="closePopup()">확인</button></div>`);
   }
 }
-function likelyFactualClaim(text) {
+function likelyFactualClaim(text, level) {
   const value = String(text || "").trim();
-  if (value.length < 12 || value.includes("?")) return false;
-  return /\d|%|원|만원|억|조|통계|연구|조사|발표|뉴스|속보|확진|재난|지진|태풍|지원금|대출|투자|주식|법|정책|선거|건강|질병|치료|사망|발생|이라고|라는데|래|된다|했대/.test(value);
+  if (value.length < 10 || value.length > 900 || /[?？]|(?:어때|할까|할래|할게|하자)[.!…]*$/.test(value)) return false;
+  const important = /속보|확진|재난|지진|태풍|지원금|대출|주식|법률|정부\s*정책|선거|질병|치료|보건|사망|대피|감염|리콜/;
+  const reported = /통계|연구|조사\s*결과|공식\s*발표|보도|뉴스|국제기구|\d\s*(?:%|퍼센트|만\s*명|억\s*원)/;
+  const claim = /이라고|라는데|(?:대|래|다고|한다|했다|된다|이다)[.!…]*$|발표|\d\s*(?:%|퍼센트)/;
+  return claim.test(value) && (important.test(value) || (level !== "중요 정보만" && reported.test(value)));
 }
 function saveFactFindings() {
   const entries = Object.entries(factFindings).slice(-120);
   factFindings = Object.fromEntries(entries);
   try {
-    localStorage.setItem("retone-citations-v3", JSON.stringify(factFindings));
+    localStorage.setItem("retone-citations-v4", JSON.stringify(factFindings));
   } catch {}
 }
+function cachedFactFinding(id) {
+  const finding = factFindings[id];
+  return finding?.version === FACT_FINDING_VERSION && finding.expires_at > Date.now() ? finding : null;
+}
+function requestFactFinding(id) {
+  const cached = cachedFactFinding(id);
+  if (cached) return Promise.resolve(cached);
+  if (factChecksInFlight.has(id)) return factChecksInFlight.get(id);
+  const request = api("/api/ai/fact-check", {
+    method: "POST",
+    body: JSON.stringify({ message_id: id }),
+  }).then(result => {
+    if (result.version === FACT_FINDING_VERSION) {
+      factFindings[id] = result;
+      saveFactFindings();
+    }
+    return result;
+  }).finally(() => factChecksInFlight.delete(id));
+  factChecksInFlight.set(id, request);
+  return request;
+}
 async function queueFactChecks(messages) {
-  if (aiDetails()["출처 확인 제안"] === "끄기") return;
+  const level = aiDetails()["출처 확인 제안"];
+  if (activeAiIntervention() === "off" || level === "끄기") return;
   const candidates = messages
-    .filter((message) => !message.mine && likelyFactualClaim(message.body))
+    .filter((message) => !message.mine && likelyFactualClaim(message.body, level))
     .slice(-3);
   for (const message of candidates) {
-    if (
-      factFindings[message.id]?.version === FACT_FINDING_VERSION ||
-      factChecksInFlight.has(message.id)
-    )
-      continue;
-    factChecksInFlight.add(message.id);
+    if (roomId !== message.room_id || activeAiIntervention() === "off" || aiDetails()["출처 확인 제안"] === "끄기") return;
+    if (cachedFactFinding(message.id) || factChecksInFlight.has(message.id)) continue;
     try {
-      const result = await api("/api/ai/fact-check", {
-        method: "POST",
-        body: JSON.stringify({ message_id: message.id }),
-      });
-      factFindings[message.id] = { ...result, version: FACT_FINDING_VERSION };
-      saveFactFindings();
-      if (roomId === message.room_id && (result.status === "check" || result.sources?.length))
-        refreshFactCue(message);
+      const result = await requestFactFinding(message.id);
+      if (roomId === message.room_id && result.status === "check") refreshFactCue(message);
     } catch {
       // 연결 실패는 조용히 넘기며, 사용자가 다시 눌러 확인할 수 있게 둡니다.
-    } finally {
-      factChecksInFlight.delete(message.id);
     }
   }
 }
@@ -1531,11 +1544,10 @@ function refreshFactCue(message) {
   if (node) node.outerHTML=view(message);
 }
 function view(m) {
-  const finding = !m.mine && factFindings[m.id]?.version === FACT_FINDING_VERSION ? factFindings[m.id] : null;
-  const hasSources = Array.isArray(finding?.sources) && finding.sources.length > 0;
+  const finding = m.mine ? null : cachedFactFinding(m.id);
   const factCue =
-    finding?.status === "check" || hasSources
-      ? `<button class="fact-cue ${finding.status === "check" ? "needs-check" : ""}" title="${finding.status === "check" ? "출처를 한 번 더 확인해 보세요" : "관련 출처 보기"}" onpointerdown="event.stopPropagation()" onclick="event.stopPropagation();openFactFinding('${m.id}')">ⓘ<span>출처</span></button>`
+    finding?.status === "check" && activeAiIntervention() !== "off" && aiDetails()["출처 확인 제안"] !== "끄기"
+      ? `<button class="fact-cue needs-check" title="원문과 다른 부분 보기" onpointerdown="event.stopPropagation()" onclick="event.stopPropagation();openFactFinding('${m.id}')">ⓘ<span>출처</span></button>`
       : "";
   const contextCue =
     m.mine && m.ai_verdict === "WARN"
@@ -1903,58 +1915,64 @@ function openAlignmentCard(id) {
   popup(appointmentEditorMarkup(null, id, message?.alignment_summary || message?.body || ""));
 }
 function inspectMessage(id) {
+  const message = currentRoomMessages.find(item => item.id === id && !item.mine);
+  if (!message?.body?.trim()) return;
+  const finding = cachedFactFinding(id);
+  if (finding) return popup(factFindingMarkup(finding));
   popup(
-    `<div class="ai-check info"><span>상대 메시지</span><h2>이 메시지를 함께 살펴볼까요?</h2><p>Re:Tone은 진실·거짓을 판정하지 않고, 확인에 필요한 단서를 제안해요.</p><button id="fact-check-start" onclick="factCheckPending(this, \'${escAttr(id)}\')">사실여부 확인 도움받기</button></div>`,
+    `<div class="ai-check info fact-finding"><h2>이 메시지의 출처를 찾아볼까요?</h2><blockquote>${esc(message.body)}</blockquote><p>관련 원문을 찾아 무엇을 말하는지 보여줘요.</p><button id="fact-check-start" onclick="factCheckPending(this, '${escAttr(id)}')">출처 찾아보기</button><small id="fact-check-status" role="status"></small></div>`,
   );
 }
 function safeLink(url) {
-  const value = String(url || "");
-  return /^https?:\/\//i.test(value) ? value.replace(/"/g, "%22") : "";
+  try {
+    const parsed = new URL(url);
+    return ["https:", "http:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : "";
+  } catch { return ""; }
 }
 function factFindingMarkup(result) {
   const needsCheck = result.status === "check";
-  const sources = (result.sources || [])
+  const sources = (Array.isArray(result.sources) ? result.sources : [])
     .map((source) => {
       const url = safeLink(source.url);
       if (!url) return "";
-      return `<a href="${url}" target="_blank" rel="noreferrer"><b>${esc(source.title || "출처 열기")}</b>${source.note ? `<p>${esc(source.note)}</p>` : ""}${source.date ? `<small>${esc(source.date)}</small>` : ""}<span>열기 ↗</span></a>`;
+      const host = new URL(url).hostname.replace(/^www\./, "");
+      return `<a href="${escAttr(url)}" target="_blank" rel="noopener noreferrer"><small>${esc(host)}</small><b>${esc(source.title || "출처 원문")}</b>${source.note ? `<p>${esc(source.note)}</p>` : ""}<span>원문 ↗</span></a>`;
     })
     .join("");
-  const heading = needsCheck ? "출처를 한 번 더 확인해 볼까요?" : "관련 출처를 찾았어요";
-  const fallback = needsCheck
-    ? "출처마다 내용이나 날짜가 다를 수 있어요. 아래 자료를 함께 확인해 보세요."
-    : "이 메시지와 관련된 출처를 모아봤어요. 어떤 출처가 무엇을 말하는지 직접 확인해 보세요.";
-  return `<div class="ai-check info fact-finding ${needsCheck ? "needs-check" : ""}"><span>${needsCheck ? "출처 확인 제안" : "출처 찾아보기"}</span><h2>${heading}</h2><p>${esc(result.summary || fallback)}</p>${sources ? `<div class="fact-sources">${sources}</div>` : ""}<small>각 출처의 내용을 참고용으로 모은 것이며, Re:Tone은 이 메시지가 사실인지 거짓인지 판정하지 않아요.</small><button onclick="closePopup()">확인</button></div>`;
+  const heading = !sources ? "확인할 만한 출처를 찾지 못했어요" : needsCheck ? "원문과 다른 부분이 있어요" : result.status === "limited" ? "확인할 수 있는 정보가 제한적이에요" : "관련 출처를 찾았어요";
+  const summary = sources ? result.summary : "원문이나 작성 날짜를 보낸 사람에게 물어볼 수 있어요.";
+  return `<div class="ai-check info fact-finding ${needsCheck && sources ? "needs-check" : ""}"><h2>${heading}</h2>${summary ? `<p>${esc(summary)}</p>` : ""}${sources ? `<div class="fact-sources">${sources}</div>` : ""}<button onclick="closePopup()">닫기</button></div>`;
 }
 function openFactFinding(id) {
-  const result = factFindings[id];
+  const result = cachedFactFinding(id);
   if (result) popup(factFindingMarkup(result));
+  else inspectMessage(id);
 }
 async function factCheckPending(button, id) {
   const modal = button.closest(".modal");
   if (!modal || button.disabled) return;
-  if (button) {
-    button.disabled = true;
-    button.innerHTML = `<span class="thinking-loader" aria-hidden="true"><i></i><i></i><i></i></span>출처를 찾고 있어요`;
-  }
+  const status = modal.querySelector("#fact-check-status");
+  status.textContent = "";
+  button.disabled = true;
+  button.innerHTML = `<span class="thinking-loader" aria-hidden="true"><i></i><i></i><i></i></span>출처를 찾고 있어요`;
   try {
-    const result = await api("/api/ai/fact-check", {
-      method: "POST",
-      body: JSON.stringify({ message_id:id }),
-    });
+    const result = await requestFactFinding(id);
+    const message = currentRoomMessages.find(item => item.id === id);
+    if (message && result.status === "check") refreshFactCue(message);
     if (!modal.isConnected) return;
-    modal.remove();
     if (result.status === "unavailable") {
-      popup(`<div class="ai-check info"><span>출처 찾아보기</span><h2>지금은 출처 확인을 연결하지 못했어요</h2><p>${esc(result.summary || "잠시 뒤 다시 시도하거나, 원문과 날짜를 함께 확인해 보세요.")}</p><button onclick="closePopup()">확인</button></div>`);
-    } else if (result.status === "check" || result.sources?.length) {
-      popup(factFindingMarkup(result));
+      status.textContent = "지금은 검색에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.";
     } else {
-      popup(`<div class="ai-check info"><span>출처 찾아보기</span><h2>관련 출처를 찾지 못했어요</h2><p>이 메시지의 출처나 작성 날짜를 직접 물어보거나, 조금 더 구체적인 검색어로 확인해 보세요.</p><small>Re:Tone은 이 메시지가 사실인지 거짓인지 판정하지 않아요.</small><button onclick="closePopup()">확인</button></div>`);
+      modal.querySelector("section").innerHTML = factFindingMarkup(result);
     }
   } catch (error) {
     if (!modal.isConnected) return;
-    modal.remove();
-    popup(`<div class="ai-check warn"><span>출처 찾아보기</span><h2>출처 확인을 불러오지 못했어요</h2><p>${error.status===422?"900자 이하의 텍스트 메시지에서 확인할 수 있어요.":"잠시 후 다시 눌러 주세요."}</p><button onclick="closePopup()">확인</button></div>`);
+    status.textContent = error.status === 422 ? "900자 이하의 텍스트 메시지에서 확인할 수 있어요." : "출처를 불러오지 못했어요. 다시 시도해 주세요.";
+  } finally {
+    if (button.isConnected) {
+      button.disabled = false;
+      button.textContent = "다시 검색하기";
+    }
   }
 }
 function openAiHelp() {
