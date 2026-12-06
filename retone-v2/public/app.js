@@ -44,14 +44,14 @@ let aiSavedResults = (() => {
 })();
 let factFindings = (() => {
   try {
-    return JSON.parse(localStorage.getItem("retone-citations-v4") || "{}");
+    return JSON.parse(localStorage.getItem("retone-citations-v5") || "{}");
   } catch {
     return {};
   }
 })();
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 4;
+const FACT_FINDING_VERSION = 5;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -554,31 +554,45 @@ function updateFragment(selector, markup) {
   }
 }
 function agreementMarkup(id) {
-  return data.agreements
-    .filter((agreement) => agreement.room_id === id)
-    .slice(0, 1)
-    .map(
-      (a) =>
-        `<article class="agreement agreement-card" data-agreement-id="${escAttr(a.id)}"><header><span class="agreement-icon" aria-hidden="true">✓</span><div><small>공동 확인</small><b>${esc(a.task)}</b></div></header><div class="agreement-meta"><span><i>담당</i>${esc(a.assignee)}</span><span><i>마감</i>${esc(a.deadline)}</span></div><div class="agreement-progress" aria-label="공동 확인 진행 상황"><span>확인 <b>${a.confirmations}</b></span><span>보완 <b>${a.revisions}</b></span></div><div class="agreement-actions"><button class="agreement-confirm" onclick="answerAgreement('${a.id}','confirm',this)"><span>✓</span> 확인했어요</button><button class="agreement-revise" onclick="answerAgreement('${a.id}','revise',this)">보완 요청</button></div><span class="agreement-feedback" role="status" aria-live="polite"></span></article>`,
-    )
-    .join(
-      "",
-    );
+  return (data.agreements || [])
+    .filter(item => item.room_id === id && !agreementPinned(item))
+    .map(item => {
+      const secondary = item.can_edit
+        ? `<button class="agreement-revise" onclick="openAgreementDetails('${item.id}')">${item.suggestions?.length || item.revision_note ? "보완 의견 보기" : "카드 관리"}</button>`
+        : `<button class="agreement-revise" onclick="openAgreementRevision('${item.id}')">${item.suggestions?.some(note => note.mine) ? "내 의견 수정" : "보완 제안"}</button>`;
+      return `<article class="agreement agreement-card" data-agreement-id="${escAttr(item.id)}"><header><span class="agreement-icon" aria-hidden="true">✓</span><div><small>공동 확인</small><b>${esc(item.task)}</b></div></header><div class="agreement-meta"><span><i>담당</i>${esc(item.assignee)}</span><span><i>마감</i>${esc(item.deadline)}</span></div><div class="agreement-actions"><button class="agreement-confirm" onclick="answerAgreement('${item.id}','confirm',this)">✓ 확인했어요</button>${secondary}</div></article>`;
+    }).join("");
 }
+const agreementPinned = item => item.my_confirmed_version != null || item.legacy_pinned;
+const agreementNeedsReview = item => item.my_confirmed_version != null && item.my_confirmed_version !== item.version;
 function agreementNotice(id) {
-  const item = [...(data.agreements || [])]
-    .reverse()
-    .find((agreement) => agreement.room_id === id && Number(agreement.confirmations || 0) > 0);
-  if (!item) return "";
-  return `<button class="agreement-notice" onclick="openAgreementDetails('${item.id}')"><span class="appointment-notice-icon">✓</span><span><small>공동 확인 공지</small><b>${esc(item.task)}</b><em>담당 ${esc(item.assignee)} · ${esc(item.deadline)}</em></span><i>›</i></button>`;
+  const notices = (data.agreements || []).filter(item => item.room_id === id && agreementPinned(item));
+  if (!notices.length) return "";
+  return `<div class="agreement-pins" aria-label="고정된 공동 확인">${notices.map(item => {
+    const label = agreementNeedsReview(item) ? "내용 수정됨 · 다시 확인" : item.can_edit && (item.suggestions?.length || item.revision_note) ? "공동 확인 · 새 보완 의견" : "공동 확인 공지";
+    return `<button class="agreement-notice" onclick="openAgreementDetails('${item.id}')"><span class="appointment-notice-icon">✓</span><span><small>${label}</small><b>${esc(item.task)}</b><em>담당 ${esc(item.assignee)} · ${esc(item.deadline)}</em></span><i>›</i></button>`;
+  }).join("")}</div>`;
+}
+function agreementSuggestions(item) {
+  const notes = (item.suggestions || []).map(note => `<li><b>${note.mine ? "내 보완 의견" : esc(note.author)}</b><p>${esc(note.text)}</p></li>`);
+  if (item.revision_note) notes.push(`<li><b>이전 보완 의견</b><p>${esc(item.revision_note)}</p></li>`);
+  return notes.length ? `<section class="agreement-revision-note"><b>보완 의견</b><ul>${notes.join("")}</ul></section>` : "";
 }
 function openAgreementDetails(id) {
-  const item = (data.agreements || []).find((agreement) => agreement.id === id);
+  const item = (data.agreements || []).find(agreement => agreement.id === id);
   if (!item) return alert("공동 확인을 찾지 못했어요.");
-  popup(`<div class="appointment-detail agreement-detail"><span>✓ 공동 확인 공지</span><h2>${esc(item.task)}</h2><p><strong>담당자</strong><br>${esc(item.assignee)}</p><p><strong>마감</strong><br>${esc(item.deadline)}</p><p><strong>진행</strong><br>확인 ${item.confirmations} · 보완 요청 ${item.revisions}</p>${item.revision_note ? `<div class="agreement-revision-note"><b>최근 보완 제안</b><p>${esc(item.revision_note)}</p></div>` : ""}<div class="modal-actions"><button class="quiet" onclick="openAgreementRevision('${item.id}')">보완 제안</button><button onclick="closePopup()">확인</button></div></div>`);
+  const confirm = item.my_confirmed_version === item.version ? "" : `<button class="agreement-confirm" onclick="answerAgreement('${item.id}','confirm',this,'',${item.version})">${agreementNeedsReview(item) ? "수정 내용 다시 확인" : "확인했어요"}</button>`;
+  const secondary = item.can_edit
+    ? `<button class="quiet" onclick="closePopup();editAgreement('${item.id}')">공동 확인 수정</button>`
+    : `<button class="quiet" onclick="closePopup();openAgreementRevision('${item.id}')">보완 제안</button>`;
+  popup(`<div class="appointment-detail agreement-detail"><span>✓ 공동 확인</span><h2>${esc(item.task)}</h2><p><strong>담당자</strong><br>${esc(item.assignee)}</p><p><strong>마감</strong><br>${esc(item.deadline)}</p>${agreementNeedsReview(item) ? "<p>작성자가 내용을 수정했어요. 바뀐 내용을 확인해 주세요.</p>" : ""}${agreementSuggestions(item)}<div class="modal-actions">${secondary}${confirm}<button class="quiet" onclick="closePopup()">닫기</button></div></div>`);
+}
+function renderAgreementSlots(id) {
+  updateFragment("#agreements-slot", agreementMarkup(id));
+  updateFragment("#appointment-notice-slot", agreementNotice(id) + appointmentNotice((data.appointments || []).filter(item => item.room_id === id)));
 }
 function syncRoomExtras(id, messages) {
-  updateFragment("#agreements-slot",agreementMarkup(id));
+  renderAgreementSlots(id);
   updateFragment("#reflections-slot",(data.reflections || []).filter(a=>a.room_id===id).map(viewReflection).join(""));
   const room = data.rooms.find(r=>r.id===id);
   if (room) {
@@ -586,7 +600,6 @@ function syncRoomExtras(id, messages) {
     if (header && room.members >= 3) header.textContent = `참여자 ${room.members}명`;
   }
   updateFragment("#alignment-slot", alignmentCard(messages));
-  updateFragment("#appointment-notice-slot", agreementNotice(id) + appointmentNotice((data.appointments || []).filter(a=>a.room_id===id)));
   updateFragment("#appointments-slot", "");
   updateFragment("#pulse-slot", conversationPulse());
   updateFragment("#reply-slot", replyComposer());
@@ -1490,15 +1503,15 @@ function likelyFactualClaim(text, level) {
   const value = String(text || "").trim();
   if (value.length < 10 || value.length > 900 || /[?？]|(?:어때|할까|할래|할게|하자)[.!…]*$/.test(value)) return false;
   const important = /속보|확진|재난|지진|태풍|지원금|대출|주식|법률|정부\s*정책|선거|질병|치료|보건|사망|대피|감염|리콜/;
-  const reported = /통계|연구|조사\s*결과|공식\s*발표|보도|뉴스|국제기구|\d\s*(?:%|퍼센트|만\s*명|억\s*원)/;
-  const claim = /이라고|라는데|(?:대|래|다고|한다|했다|된다|이다)[.!…]*$|발표|\d\s*(?:%|퍼센트)/;
+  const reported = /통계|연구|조사\s*결과|공식\s*발표|보도|뉴스|국제기구|광합성|전자기|끓는점|대기압|진공에서|온실가스|기후변화|\d\s*(?:%|퍼센트|만\s*명|억\s*원)/;
+  const claim = /이라고|라는데|(?:대|래|다고|한다|했다|된다|이다|있어|없어|된다네)[.!…]*$|발표|\d\s*(?:%|퍼센트|℃|°C)/;
   return claim.test(value) && (important.test(value) || (level !== "중요 정보만" && reported.test(value)));
 }
 function saveFactFindings() {
   const entries = Object.entries(factFindings).slice(-120);
   factFindings = Object.fromEntries(entries);
   try {
-    localStorage.setItem("retone-citations-v4", JSON.stringify(factFindings));
+    localStorage.setItem("retone-citations-v5", JSON.stringify(factFindings));
   } catch {}
 }
 function cachedFactFinding(id) {
@@ -1940,8 +1953,10 @@ function factFindingMarkup(result) {
     })
     .join("");
   const heading = !sources ? "확인할 만한 출처를 찾지 못했어요" : needsCheck ? "원문과 다른 부분이 있어요" : result.status === "limited" ? "확인할 수 있는 정보가 제한적이에요" : "관련 출처를 찾았어요";
-  const summary = sources ? result.summary : "원문이나 작성 날짜를 보낸 사람에게 물어볼 수 있어요.";
-  return `<div class="ai-check info fact-finding ${needsCheck && sources ? "needs-check" : ""}"><h2>${heading}</h2>${summary ? `<p>${esc(summary)}</p>` : ""}${sources ? `<div class="fact-sources">${sources}</div>` : ""}<button onclick="closePopup()">닫기</button></div>`;
+  const conclusion = sources && result.summary
+    ? `<section class="fact-conclusion"><b>출처로 확인한 결론</b><p>${esc(result.summary)}</p></section>`
+    : !sources ? "<p>공개 자료만으로는 결론을 내리기 어려워요. 원문이나 작성 날짜를 물어볼 수 있어요.</p>" : "";
+  return `<div class="ai-check info fact-finding ${needsCheck && sources ? "needs-check" : ""}"><h2>${heading}</h2>${conclusion}${sources ? `<div class="fact-sources">${sources}</div>` : ""}<button onclick="closePopup()">닫기</button></div>`;
 }
 function openFactFinding(id) {
   const result = cachedFactFinding(id);
@@ -2485,78 +2500,99 @@ async function saveRoom() {
   }
 }
 function newAgreement(task = "", sourceId = "") {
-  popup(
-    `<div class="schedule-editor" data-source="${escAttr(sourceId)}"><span>공동 확인</span><h2>함께 확인할 일을 만들어요</h2><p>마감일은 달력에서 골라 정확하게 공유할 수 있어요.</p><label>할 일<input id="task" value="${escAttr(task)}" placeholder="예: 발표 자료 초안 정리"></label><label>담당자<input id="assignee" placeholder="예: 원준영"></label><label>마감 날짜와 시간<div class="quick-date"><button type="button" onclick="setQuickDate('deadline',0)">오늘</button><button type="button" onclick="setQuickDate('deadline',1)">내일</button></div><input id="deadline" type="datetime-local"></label><button onclick="saveAgreement()">공동 확인 카드 만들기</button></div>`,
-  );
+  popup(agreementEditorMarkup(null, task, sourceId));
 }
-async function saveAgreement() {
-  const editor = document.querySelector(".schedule-editor");
-  const task = document.querySelector("#task").value.trim();
-  const deadline = document.querySelector("#deadline").value;
-  if (!task || !deadline) return alert("할 일과 마감 날짜·시간을 선택해주세요.");
+function editAgreement(id) {
+  const item = (data.agreements || []).find(agreement => agreement.id === id && agreement.can_edit);
+  if (item) popup(agreementEditorMarkup(item));
+}
+function agreementEditorMarkup(item, task = "", sourceId = "") {
+  const deadline = String(item?.deadline || "").replace(" ", "T");
+  return `<form class="schedule-editor agreement-editor" data-agreement-id="${escAttr(item?.id || "")}" data-version="${item?.version || ""}" data-room="${escAttr(roomId)}" data-source="${escAttr(sourceId)}" onsubmit="saveAgreement(event)"><span>공동 확인</span><h2>${item ? "공동 확인 수정" : "함께 확인할 일을 만들어요"}</h2>${item ? agreementSuggestions(item) : ""}<label>할 일<input id="task" value="${escAttr(item?.task || task)}" maxlength="100" placeholder="예: 발표 자료 초안 정리" required></label><label>담당자<input id="assignee" value="${escAttr(item?.assignee === "미정" ? "" : item?.assignee || "")}" maxlength="24" placeholder="예: 발표 담당자"></label><label>마감 날짜와 시간<div class="quick-date"><button type="button" onclick="setQuickDate('deadline',0)">오늘</button><button type="button" onclick="setQuickDate('deadline',1)">내일</button></div><input id="deadline" type="datetime-local" value="${escAttr(deadline)}" ${item && item.deadline === "미정" ? "" : "required"}></label><div class="modal-actions"><button type="button" class="quiet" onclick="closePopup()">취소</button><button type="submit">${item ? "수정 내용 저장" : "공동 확인 카드 만들기"}</button></div><p class="agreement-error" role="status"></p></form>`;
+}
+function applyAgreement(updated, user) {
+  if (!data || signedInId !== user) return;
+  const agreements = data.agreements || [];
+  const index = agreements.findIndex(item => item.id === updated.id);
+  if (index >= 0 && agreements[index].version > updated.version) return;
+  if (index >= 0) agreements[index] = updated;
+  else agreements.unshift(updated);
+  data.agreements = agreements;
+  if (roomId === updated.room_id) {
+    ++syncSequence;
+    renderAgreementSlots(roomId);
+    updateFragment("#alignment-slot", alignmentCard(currentRoomMessages));
+  }
+}
+async function saveAgreement(event) {
+  event.preventDefault();
+  const editor = event.currentTarget;
+  const { agreementId, version, room, source } = editor.dataset;
+  const user = signedInId;
+  const button = editor.querySelector('button[type="submit"]');
+  const status = editor.querySelector(".agreement-error");
+  const task = editor.querySelector("#task").value.trim();
+  const deadline = editor.querySelector("#deadline");
+  if (button.disabled || !room || room !== roomId) return;
+  if (!task || (deadline.required && !deadline.value)) {
+    status.textContent = "할 일과 마감 날짜·시간을 입력해 주세요.";
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "";
+  const details = { task, assignee: editor.querySelector("#assignee").value, deadline: deadline.value.replace("T", " ") };
   try {
-    await api("/api/agreements", {
-      method: "POST",
-      body: JSON.stringify({
-        task,
-        room_id: roomId,
-        assignee: document.querySelector("#assignee").value,
-        deadline: deadline.replace("T", " "),
-        source_message_id: editor?.dataset.source || null,
-      }),
+    const updated = await api(agreementId ? `/api/agreements/${agreementId}` : "/api/agreements", {
+      method: agreementId ? "PATCH" : "POST",
+      body: JSON.stringify(agreementId ? { ...details, version: Number(version) } : { ...details, room_id: room, source_message_id: source || null }),
     });
-    if (editor?.dataset.source)
-      localStorage.setItem(`retone-alignment-dismissed-${editor.dataset.source}`, "1");
-    data = await api(`/api/bootstrap?user_id=${encodeURIComponent(signedInId)}`);
-    closePopup();
-    openRoom(roomId);
-  } catch {
-    alert("공동 확인을 만들지 못했어요. 이 방의 참여 상태와 연결을 확인해주세요.");
+    if (source && signedInId === user) localStorage.setItem(`retone-alignment-dismissed-${source}`, "1");
+    applyAgreement(updated, user);
+    editor.closest(".modal")?.remove();
+    if (roomId === room && signedInId === user) setAiStatus(agreementId ? "공동 확인을 수정했어요" : "공동 확인을 만들었어요");
+  } catch (error) {
+    status.textContent = error.status === 409 ? "이미 반영되었거나 다른 곳에서 내용이 바뀌었어요. 창을 닫고 다시 확인해 주세요." : "공동 확인을 저장하지 못했어요. 다시 시도해 주세요.";
+  } finally {
+    button.disabled = false;
   }
 }
 function openAgreementRevision(id) {
   const item = (data.agreements || []).find((agreement) => agreement.id === id);
   if (!item) return alert("공동 확인을 찾지 못했어요.");
-  popup(`<div class="schedule-editor agreement-revision-editor"><span>보완 제안</span><h2>어떤 부분을 바꾸면 좋을까요?</h2><p>횟수만 남기지 않고, 구성원이 확인할 수 있도록 제안 내용을 함께 공유해요.</p><textarea id="agreement-revision-text" maxlength="300" placeholder="예: 마감 시간을 오후 7시에서 8시로 바꾸면 좋겠어요.">${esc(item.revision_note || "")}</textarea><div class="modal-actions"><button class="quiet" onclick="closePopup()">취소</button><button onclick="submitAgreementRevision('${id}')">제안 공유</button></div></div>`);
+  const myNote = item.suggestions?.find(note => note.mine)?.text || "";
+  popup(`<div class="schedule-editor agreement-revision-editor"><span>보완 제안</span><h2>어떤 부분을 바꾸면 좋을까요?</h2><p>의견을 남기면 카드를 만든 사람이 확인할 수 있어요.</p><textarea id="agreement-revision-text" maxlength="300" placeholder="예: 마감을 오후 8시로 미루면 좋겠어요.">${esc(myNote)}</textarea><div class="modal-actions"><button class="quiet" onclick="closePopup()">취소</button><button onclick="submitAgreementRevision('${id}',${item.version},this)">의견 보내기</button></div></div>`);
   document.querySelector("#agreement-revision-text")?.focus();
 }
-function submitAgreementRevision(id) {
+function submitAgreementRevision(id, version, button) {
   const suggestion = document.querySelector("#agreement-revision-text")?.value.trim();
   if (!suggestion) return alert("보완할 내용을 적어주세요.");
-  answerAgreement(id, "revise", document.querySelector(".agreement-revision-editor .modal-actions button:last-child"), suggestion);
+  return answerAgreement(id, "revise", button, suggestion, version);
 }
-async function answerAgreement(id, action, button, suggestion = "") {
-  if (action === "revise" && !suggestion) return openAgreementRevision(id);
-  if (button?.disabled) return;
-  const originalLabel = button?.textContent || "";
-  if (button) {
-    button.disabled = true;
-    button.textContent = "반영 중…";
-  }
+async function answerAgreement(id, action, button, suggestion = "", version) {
+  const item = (data.agreements || []).find(agreement => agreement.id === id);
+  if (!item || item.room_id !== roomId || button.disabled) return;
+  const user = signedInId;
+  const originalLabel = button.textContent;
+  const modal = button.closest(".modal");
+  button.disabled = true;
+  button.textContent = "반영 중…";
   try {
     const updated = await api(`/api/agreements/${id}/${action}`, {
       method: "POST",
-      body: JSON.stringify({ suggestion: suggestion || null }),
+      body: JSON.stringify({ version: version ?? item.version, suggestion: suggestion || null }),
     });
-    const index = (data.agreements || []).findIndex((item) => item.id === id);
-    if (index >= 0) data.agreements[index] = updated;
-    else data.agreements = [...(data.agreements || []), updated];
-    updateFragment("#agreements-slot", agreementMarkup(roomId));
-    updateFragment("#appointment-notice-slot", agreementNotice(roomId) + appointmentNotice((data.appointments || []).filter((item) => item.room_id === roomId)));
-    const card = document.querySelector(`[data-agreement-id="${CSS.escape(id)}"]`);
-    const feedback = card?.querySelector(".agreement-feedback");
-    if (feedback) {
-      feedback.textContent = action === "confirm" ? "확인이 반영됐어요." : "보완 요청이 반영됐어요.";
-      feedback.classList.add("show");
+    applyAgreement(updated, user);
+    modal?.remove();
+    if (item.room_id === roomId && signedInId === user) {
+      setAiStatus(action === "confirm" ? "채팅방 상단에 고정했어요" : "보완 의견을 보냈어요");
     }
-    if (action === "revise") closePopup();
-    setAiStatus(action === "confirm" ? "공동 확인에 반영했어요" : "보완 요청을 남겼어요");
-  } catch {
-    if (button) {
+  } catch (error) {
+    alert(error.status === 409 ? "카드가 수정됐어요. 창을 닫고 바뀐 내용을 다시 확인해 주세요." : "공동 확인을 업데이트하지 못했어요. 다시 시도해 주세요.");
+  } finally {
+    if (button.isConnected) {
       button.disabled = false;
       button.textContent = originalLabel;
     }
-    alert("공동 확인을 업데이트하지 못했어요. 잠시 후 다시 시도해주세요.");
   }
 }
 function newAppointment() {

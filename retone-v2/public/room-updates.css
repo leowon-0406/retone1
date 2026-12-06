@@ -189,3 +189,17 @@
 .dark .fact-finding blockquote, .dark .fact-finding .fact-sources a { background: #35372d; border-color: #575a48; }
 .dark .fact-finding .fact-sources a span { color: #e0e69d; }
 .fact-finding #fact-check-status:not(:empty) { color: var(--text); font-size: 12px; }
+.fact-conclusion { margin: 11px 0 14px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--soft); }
+.fact-conclusion b { color: var(--text); font-size: 12px; }
+.fact-conclusion p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.dark .fact-conclusion { border-color: #575a48; background: #35372d; }
+
+.agreement-pins { display: grid; gap: 6px; max-height: 140px; overflow-y: auto; }
+.agreement-revision-note ul { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }
+.agreement-revision-note li { padding: 8px 10px; border-radius: 8px; background: #fffdf5; }
+.agreement-revision-note li b { display: block; color: #5e662d; font-size: 11px; }
+.agreement-revision-note li p { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dark .agreement-revision-note li { background: #292d22; color: #eef0dd; }
+.dark .agreement-revision-note li b { color: #e1eb94; }
+.agreement-editor .agreement-error:empty { display: none; }
+.agreement-editor .agreement-error { font-size: 12px; }

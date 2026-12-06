@@ -1,3 +1,4 @@
+mod agreements;
 mod room_sync;
 mod session;
 mod sources;
@@ -130,18 +131,6 @@ struct Message {
     ai_suggestion: Option<String>,
     ai_trigger: Option<String>,
 }
-#[derive(Clone, Serialize)]
-struct Agreement {
-    id: String,
-    room_id: String,
-    task: String,
-    assignee: String,
-    deadline: String,
-    confirmations: u8,
-    revisions: u8,
-    revision_note: Option<String>,
-    source_message_id: Option<Uuid>,
-}
 #[derive(Clone, Serialize, Deserialize)]
 struct ScheduleField {
     label: String,
@@ -205,7 +194,6 @@ struct ConversationInsight {
 struct Data {
     rooms: Vec<Room>,
     messages: Vec<Message>,
-    agreements: Vec<Agreement>,
     appointments: Vec<Appointment>,
     reflections: Vec<Reflection>,
     insights: Vec<ConversationInsight>,
@@ -232,18 +220,6 @@ struct NewRoom {
 #[derive(Deserialize)]
 struct AddRoomMembers {
     invitee_ids: Vec<Uuid>,
-}
-#[derive(Deserialize)]
-struct NewAgreement {
-    room_id: String,
-    task: String,
-    assignee: String,
-    deadline: String,
-    source_message_id: Option<Uuid>,
-}
-#[derive(Deserialize)]
-struct AgreementUpdate {
-    suggestion: Option<String>,
 }
 #[derive(Deserialize)]
 struct NewAppointment {
@@ -675,7 +651,6 @@ async fn clear_user_data(
     let mut data = app.data.write().await;
     data.rooms.clear();
     data.messages.clear();
-    data.agreements.clear();
     data.appointments.clear();
     data.reflections.clear();
     data.insights.clear();
@@ -701,7 +676,7 @@ async fn clear_single_user(
         .execute(&mut *tx)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("DELETE FROM retone_v2.agreements WHERE assignee_id=$1")
+    sqlx::query("DELETE FROM retone_v2.agreements WHERE assignee_id=$1 OR created_by=$1")
         .bind(user_id)
         .execute(&mut *tx)
         .await
@@ -2109,6 +2084,7 @@ async fn bootstrap(
     headers: HeaderMap,
 ) -> Result<Json<DataOut>, StatusCode> {
     let user_id = require_user(&app, &headers).await?;
+    let agreements = agreements::list(&app.db, user_id, None, None).await?;
     let d = app.data.read().await;
     let mut rooms = d.rooms.clone();
     let mut member_rooms = std::collections::HashSet::new();
@@ -2156,12 +2132,7 @@ async fn bootstrap(
     }
     Ok(Json(DataOut {
         rooms,
-        agreements: d
-            .agreements
-            .iter()
-            .filter(|item| member_rooms.contains(&item.room_id))
-            .cloned()
-            .collect(),
+        agreements,
         appointments: d
             .appointments
             .iter()
@@ -2187,7 +2158,7 @@ async fn bootstrap(
 #[derive(Serialize)]
 struct DataOut {
     rooms: Vec<Room>,
-    agreements: Vec<Agreement>,
+    agreements: Vec<agreements::Agreement>,
     appointments: Vec<Appointment>,
     reflections: Vec<Reflection>,
     insights: Vec<ConversationInsight>,
@@ -3031,110 +3002,6 @@ async fn create_room(
     app.data.write().await.rooms.push(room.clone());
     Ok(Json(room))
 }
-async fn create_agreement(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Json(input): Json<NewAgreement>,
-) -> Result<Json<Agreement>, StatusCode> {
-    if input.task.trim().is_empty() || input.room_id.trim().is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let user_id = require_user(&app, &headers).await?;
-    let room_id = Uuid::parse_str(&input.room_id).map_err(|_| StatusCode::BAD_REQUEST)?;
-    require_room_member(&app, room_id, user_id).await?;
-    if let Some(source_message_id) = input.source_message_id {
-        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM retone_v2.messages WHERE id=$1 AND room_id=$2 AND sender_id=$3 AND deleted_at IS NULL)")
-            .bind(source_message_id).bind(room_id).bind(user_id).fetch_one(&app.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if !valid {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-    }
-    let agreement = Agreement {
-        id: Uuid::new_v4().to_string(),
-        room_id: room_id.to_string(),
-        task: input.task.trim().chars().take(100).collect(),
-        assignee: if input.assignee.trim().is_empty() {
-            "미정".into()
-        } else {
-            input.assignee.trim().chars().take(24).collect()
-        },
-        deadline: if input.deadline.trim().is_empty() {
-            "미정".into()
-        } else {
-            input.deadline.trim().chars().take(40).collect()
-        },
-        confirmations: 0,
-        revisions: 0,
-        revision_note: None,
-        source_message_id: input.source_message_id,
-    };
-    sqlx::query("INSERT INTO retone_v2.agreements(id,room_id,task,assignee_name,deadline_text,source_message_id) VALUES($1,$2,$3,$4,$5,$6)")
-        .bind(Uuid::parse_str(&agreement.id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
-        .bind(room_id)
-        .bind(&agreement.task)
-        .bind(&agreement.assignee)
-        .bind(&agreement.deadline)
-        .bind(agreement.source_message_id)
-        .execute(&app.db)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    app.data.write().await.agreements.push(agreement.clone());
-    Ok(Json(agreement))
-}
-async fn update_agreement(
-    State(app): State<App>,
-    Path((id, action)): Path<(String, String)>,
-    headers: HeaderMap,
-    Json(input): Json<AgreementUpdate>,
-) -> Result<Json<Agreement>, StatusCode> {
-    let user_id = require_user(&app, &headers).await?;
-    let agreement_id = Uuid::parse_str(&id).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let room_id: Uuid = sqlx::query_scalar("SELECT room_id FROM retone_v2.agreements WHERE id=$1")
-        .bind(agreement_id)
-        .fetch_optional(&app.db)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    require_room_member(&app, room_id, user_id).await?;
-    if !matches!(action.as_str(), "confirm" | "revise") {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let suggestion = input
-        .suggestion
-        .unwrap_or_default()
-        .trim()
-        .chars()
-        .take(300)
-        .collect::<String>();
-    if action == "revise" && suggestion.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let row = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, i32, i32, Option<String>, Option<Uuid>)>(
-        "UPDATE retone_v2.agreements SET confirmations=confirmations+CASE WHEN $2='confirm' THEN 1 ELSE 0 END,revisions=revisions+CASE WHEN $2='revise' THEN 1 ELSE 0 END,revision_note=CASE WHEN $2='revise' THEN $3 ELSE revision_note END WHERE id=$1 RETURNING id,room_id,task,assignee_name,deadline_text,confirmations,revisions,revision_note,source_message_id",
-    )
-    .bind(agreement_id)
-    .bind(&action)
-    .bind(&suggestion)
-    .fetch_one(&app.db)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let agreement = Agreement {
-        id: row.0.to_string(),
-        room_id: row.1.to_string(),
-        task: row.2,
-        assignee: row.3,
-        deadline: row.4,
-        confirmations: row.5.clamp(0, u8::MAX as i32) as u8,
-        revisions: row.6.clamp(0, u8::MAX as i32) as u8,
-        revision_note: row.7,
-        source_message_id: row.8,
-    };
-    let mut data = app.data.write().await;
-    if let Some(item) = data.agreements.iter_mut().find(|item| item.id == id) {
-        *item = agreement.clone();
-    }
-    Ok(Json(agreement))
-}
 async fn create_appointment(
     State(app): State<App>,
     headers: HeaderMap,
@@ -3504,8 +3371,6 @@ async fn restore_data(db: &PgPool) -> Data {
         .fetch_all(db).await.unwrap_or_default().into_iter().map(|(id,name,members,is_group,has_messages,last,updated)| Room { id:id.to_string(),name,members:members.min(255) as u8,is_group,has_messages,avatar_url:None,unread:0,pinned:false,last,updated }).collect();
     let messages = sqlx::query_as::<_, (Uuid, Uuid, Option<String>, Option<Uuid>, String, i64, Option<String>, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<String>, bool, Option<String>, Option<String>)>("SELECT m.id,m.room_id,u.name,m.sender_id,m.body,FLOOR(EXTRACT(EPOCH FROM m.created_at)*1000)::BIGINT,m.intent,m.image_url,m.reply_to,m.ai_verdict,m.ai_suggestion,m.ai_trigger,m.alignment_hint,m.alignment_kind,m.alignment_summary FROM retone_v2.messages m LEFT JOIN retone_v2.users u ON u.id=m.sender_id WHERE m.deleted_at IS NULL ORDER BY m.created_at")
         .fetch_all(db).await.unwrap_or_default().into_iter().map(|(id,room_id,sender,sender_id,body,created,intent,image_url,reply_to,ai_verdict,ai_suggestion,ai_trigger,alignment_hint,alignment_kind,alignment_summary)| { Message { id:id.to_string(),room_id:room_id.to_string(),sender:sender.unwrap_or_else(|| "알 수 없는 사용자".into()),sender_id:sender_id.map(|value| value.to_string()),mine:false,body,created,unread:0,intent,alignment_hint,alignment_kind,alignment_summary,image_url,reply_to:reply_to.map(|value| value.to_string()),ai_verdict,ai_suggestion,ai_trigger } }).collect();
-    let agreements = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, i32, i32, Option<String>, Option<Uuid>)>("SELECT id,room_id,task,assignee_name,deadline_text,confirmations,revisions,revision_note,source_message_id FROM retone_v2.agreements WHERE completed_at IS NULL")
-        .fetch_all(db).await.unwrap_or_default().into_iter().map(|(id,room_id,task,assignee,deadline,confirmations,revisions,revision_note,source_message_id)| Agreement { id:id.to_string(), room_id:room_id.to_string(), task, assignee, deadline, confirmations:confirmations.clamp(0,u8::MAX as i32) as u8, revisions:revisions.clamp(0,u8::MAX as i32) as u8, revision_note, source_message_id }).collect();
     let appointments = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, String, String, Uuid, sqlx::types::Json<Vec<ScheduleField>>, Option<Uuid>, Option<sqlx::types::Json<AppointmentChange>>)>("SELECT id,room_id,title,to_char(starts_at,'YYYY-MM-DD HH24:MI'),COALESCE(place,''),created_by,fields,source_message_id,pending_change FROM retone_v2.appointments ORDER BY starts_at")
         .fetch_all(db).await.unwrap_or_default().into_iter().map(|(id,room_id,title,date,place,owner_id,fields,source_message_id,pending_change)| Appointment { id:id.to_string(), room_id:room_id.map(|value| value.to_string()).unwrap_or_default(), title, date, place, fields:fields.0, source_message_id, owner_id:owner_id.to_string(), pending_change:pending_change.map(|value|value.0) }).collect();
     let reflections = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, Uuid)>(
@@ -3529,7 +3394,6 @@ async fn restore_data(db: &PgPool) -> Data {
     Data {
         rooms,
         messages,
-        agreements,
         appointments,
         reflections,
         insights,
@@ -3594,8 +3458,9 @@ async fn main() {
             "/api/rooms/{id}/members",
             get(room_members).post(add_room_members),
         )
-        .route("/api/agreements", post(create_agreement))
-        .route("/api/agreements/{id}/{action}", post(update_agreement))
+        .route("/api/agreements", post(agreements::create))
+        .route("/api/agreements/{id}", patch(agreements::edit))
+        .route("/api/agreements/{id}/{action}", post(agreements::respond))
         .route("/api/appointments", post(create_appointment))
         .route(
             "/api/appointments/{id}",

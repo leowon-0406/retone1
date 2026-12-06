@@ -172,6 +172,25 @@ ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_kind TEXT;
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_summary TEXT;
 ALTER TABLE retone_v2.agreements ADD COLUMN IF NOT EXISTS source_message_id UUID REFERENCES retone_v2.messages(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS agreement_source_unique ON retone_v2.agreements(source_message_id) WHERE source_message_id IS NOT NULL;
+ALTER TABLE retone_v2.agreements ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES retone_v2.users(id) ON DELETE SET NULL;
+ALTER TABLE retone_v2.agreements ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE retone_v2.agreements ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+
+UPDATE retone_v2.agreements AS agreement
+SET created_by = message.sender_id
+FROM retone_v2.messages AS message
+WHERE agreement.created_by IS NULL AND agreement.source_message_id = message.id
+  AND agreement.room_id = message.room_id AND message.sender_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS retone_v2.agreement_responses (
+  agreement_id UUID NOT NULL REFERENCES retone_v2.agreements(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES retone_v2.users(id) ON DELETE CASCADE,
+  confirmed_version INTEGER,
+  suggestion TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (agreement_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS active_agreements_room_idx ON retone_v2.agreements(room_id, created_at) WHERE completed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS retone_v2.room_reinvite_preferences (
   room_id UUID REFERENCES retone_v2.rooms(id) ON DELETE CASCADE,
