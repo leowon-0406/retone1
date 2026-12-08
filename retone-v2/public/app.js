@@ -51,7 +51,7 @@ let factFindings = (() => {
 })();
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 5;
+const FACT_FINDING_VERSION = 7;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1942,21 +1942,37 @@ function safeLink(url) {
     return ["https:", "http:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : "";
   } catch { return ""; }
 }
+function factSourceLink(source) {
+  const url = safeLink(source.url);
+  if (!url) return "";
+  const host = new URL(url).hostname.replace(/^www\./, "");
+  return `<a href="${escAttr(url)}" target="_blank" rel="noopener noreferrer"><small>${esc(host)}</small><b>${esc(source.title || "출처 원문")}</b>${source.note ? `<p>${esc(source.note)}</p>` : ""}<span>원문 ↗</span></a>`;
+}
 function factFindingMarkup(result) {
   const needsCheck = result.status === "check";
-  const sources = (Array.isArray(result.sources) ? result.sources : [])
-    .map((source) => {
-      const url = safeLink(source.url);
-      if (!url) return "";
-      const host = new URL(url).hostname.replace(/^www\./, "");
-      return `<a href="${escAttr(url)}" target="_blank" rel="noopener noreferrer"><small>${esc(host)}</small><b>${esc(source.title || "출처 원문")}</b>${source.note ? `<p>${esc(source.note)}</p>` : ""}<span>원문 ↗</span></a>`;
-    })
-    .join("");
-  const heading = !sources ? "확인할 만한 출처를 찾지 못했어요" : needsCheck ? "원문과 다른 부분이 있어요" : result.status === "limited" ? "확인할 수 있는 정보가 제한적이에요" : "관련 출처를 찾았어요";
-  const conclusion = sources && result.summary
-    ? `<section class="fact-conclusion"><b>출처로 확인한 결론</b><p>${esc(result.summary)}</p></section>`
-    : !sources ? "<p>공개 자료만으로는 결론을 내리기 어려워요. 원문이나 작성 날짜를 물어볼 수 있어요.</p>" : "";
-  return `<div class="ai-check info fact-finding ${needsCheck && sources ? "needs-check" : ""}"><h2>${heading}</h2>${conclusion}${sources ? `<div class="fact-sources">${sources}</div>` : ""}<button onclick="closePopup()">닫기</button></div>`;
+  const sources = Array.isArray(result.sources) ? result.sources : [];
+  const sourceLinks = sources.map(factSourceLink).join("");
+  let heading, details;
+  if (!sourceLinks) {
+    heading = "확인할 만한 출처를 찾지 못했어요";
+    details = "<p>공개 자료만으로는 결론을 내리기 어려워요. 원문이나 작성 날짜를 물어볼 수 있어요.</p>";
+  } else if (result.status === "perspectives") {
+    const viewpoints = sources.filter(source => source.kind === "perspective").map(factSourceLink).filter(Boolean);
+    const otherLinks = sources.filter(source => source.kind !== "perspective").map(factSourceLink).join("");
+    const facts = result.summary && otherLinks ? `<section class="fact-conclusion"><b>확인된 사실</b><p>${esc(result.summary)}</p></section>` : "";
+    const issue = result.issue && viewpoints.length ? `<section class="fact-conclusion"><b>의견이 갈리는 지점</b><p>${esc(result.issue)}</p></section>` : "";
+    const evidence = otherLinks ? `<section class="fact-evidence"><h3>사실 확인 자료</h3><div class="fact-sources">${otherLinks}</div></section>` : "";
+    const views = viewpoints.length ? `<div class="fact-sources">${viewpoints.join("")}</div>` : "";
+    const limited = viewpoints.length < 2 ? "<p>서로 다른 관점을 비교할 자료는 충분히 찾지 못했어요.</p>" : "";
+    heading = "쟁점과 근거를 살펴봤어요";
+    details = `${facts}${issue}<section class="fact-evidence"><h3>관점과 근거</h3>${views}${limited}</section>${evidence}`;
+  } else {
+    const limited = result.status === "limited";
+    heading = needsCheck ? "원문과 다른 부분이 있어요" : limited ? "확인할 수 있는 정보가 제한적이에요" : "관련 출처를 찾았어요";
+    const conclusion = result.summary ? `<section class="fact-conclusion"><b>${limited ? "확인된 범위" : "출처로 확인한 결론"}</b><p>${esc(result.summary)}</p></section>` : "";
+    details = `${conclusion}<div class="fact-sources">${sourceLinks}</div>`;
+  }
+  return `<div class="ai-check info fact-finding ${needsCheck && sourceLinks ? "needs-check" : ""}"><h2>${heading}</h2>${details}<button onclick="closePopup()">닫기</button></div>`;
 }
 function openFactFinding(id) {
   const result = cachedFactFinding(id);

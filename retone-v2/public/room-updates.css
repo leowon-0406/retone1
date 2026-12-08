@@ -193,6 +193,9 @@
 .fact-conclusion b { color: var(--text); font-size: 12px; }
 .fact-conclusion p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .dark .fact-conclusion { border-color: #575a48; background: #35372d; }
+.fact-evidence { margin: 12px 0; }
+.fact-evidence h3 { margin: 0 0 6px; color: var(--text); font-size: 13px; }
+.fact-evidence > p { margin: 6px 0; }
 
 .agreement-pins { display: grid; gap: 6px; max-height: 140px; overflow-y: auto; }
 .agreement-revision-note ul { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }

@@ -122,9 +122,18 @@ async function main() {
     const readableFactLinks = factLinks.includes('원문에서 7%로 확인돼요.') && factLinks.indexOf('원문에서 7%로 확인돼요.') < factLinks.indexOf('example.org') && factLinks.includes('출처로 확인한 결론') && factLinks.includes('기관이 7%') && factLinks.includes('b=2') && !factLinks.includes('javascript:');
     const noEvidenceMarkup = factFindingMarkup({status:'no_evidence',summary:'근거 없는 결론',sources:[]});
     const noFalseFlag = !messageView(publishedClaim).includes('fact-cue') && noEvidenceMarkup.includes('확인할 만한 출처를 찾지 못했어요') && !noEvidenceMarkup.includes('근거 없는 결론');
+    const discussionFinding = {...finding,status:'perspectives',issue:'예산과 접근성을 두고 의견이 달라요.',sources:[
+      {url:'https://example.org/proposal',title:'시 공식 발표',kind:'fact'},
+      {url:'https://example.org/riders',title:'이용자 의견',note:'접근성을 고려해요.',kind:'perspective'},
+      {url:'https://example.org/budget',title:'예산위 의견',note:'운영비를 검토해요.',kind:'perspective'}
+    ]};
+    const discussion = factFindingMarkup(discussionFinding);
+    const incompleteDiscussion = factFindingMarkup({...discussionFinding,sources:discussionFinding.sources.slice(0,2)});
+    factFindings[publishedClaim.id] = discussionFinding;
+    const separatesPerspectives = discussion.includes('확인된 사실') && discussion.includes('의견이 갈리는 지점') && discussion.includes('관점과 근거') && discussion.includes('예산위 의견') && discussion.includes('사실 확인 자료') && !messageView(publishedClaim).includes('fact-cue') && incompleteDiscussion.includes('비교할 자료는 충분히 찾지 못했어요');
     factFindings[publishedClaim.id] = {...finding,status:'check'};
     const mismatchShown = messageView(publishedClaim).includes('fact-cue needs-check');
-    return {draftKept,oldKept,newAdded,writes,scheduleFields,scheduleActions,localScheduleTime,loginPhoneFormat,planAlignmentVisible,alignmentDismissedInPlace,noAlignmentReplay,newAlignmentVisible,dismissalIsPrivate,friendCodeVisible,qrVisible,qrCodeParsed,exactNameSearchVisible,strongerAiDefaults,aiPanelStaysOpen,quickBeforeSend,manualFlow,settingsSelected,newestRoomFirst,messengerTyping,roomAvatarVisible,appointmentNoticeVisible,pastAppointmentVisible,otherAlignmentHidden,searchOnlyClaims,sharedFactRequest,readableFactLinks,noFalseFlag,mismatchShown};
+    return {draftKept,oldKept,newAdded,writes,scheduleFields,scheduleActions,localScheduleTime,loginPhoneFormat,planAlignmentVisible,alignmentDismissedInPlace,noAlignmentReplay,newAlignmentVisible,dismissalIsPrivate,friendCodeVisible,qrVisible,qrCodeParsed,exactNameSearchVisible,strongerAiDefaults,aiPanelStaysOpen,quickBeforeSend,manualFlow,settingsSelected,newestRoomFirst,messengerTyping,roomAvatarVisible,appointmentNoticeVisible,pastAppointmentVisible,otherAlignmentHidden,searchOnlyClaims,sharedFactRequest,readableFactLinks,noFalseFlag,separatesPerspectives,mismatchShown};
   })()`, context);
   assert.equal(result.draftKept, true);
   assert.equal(result.oldKept, true);
@@ -144,6 +153,7 @@ async function main() {
   assert.equal(result.sharedFactRequest, true);
   assert.equal(result.readableFactLinks, true);
   assert.equal(result.noFalseFlag, true);
+  assert.equal(result.separatesPerspectives, true);
   assert.equal(result.mismatchShown, true);
   assert.equal(result.friendCodeVisible, true);
   assert.equal(result.qrVisible, true);
