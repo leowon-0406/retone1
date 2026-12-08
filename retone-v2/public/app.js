@@ -1516,7 +1516,7 @@ function saveFactFindings() {
 }
 function cachedFactFinding(id) {
   const finding = factFindings[id];
-  return finding?.version === FACT_FINDING_VERSION && finding.expires_at > Date.now() ? finding : null;
+  return finding?.version === FACT_FINDING_VERSION && !finding.example && finding.expires_at > Date.now() ? finding : null;
 }
 function requestFactFinding(id) {
   const cached = cachedFactFinding(id);
@@ -1526,7 +1526,7 @@ function requestFactFinding(id) {
     method: "POST",
     body: JSON.stringify({ message_id: id }),
   }).then(result => {
-    if (result.version === FACT_FINDING_VERSION) {
+    if (result.version === FACT_FINDING_VERSION && !result.example) {
       factFindings[id] = result;
       saveFactFindings();
     }
@@ -1957,23 +1957,22 @@ function factFindingMarkup(result) {
     heading = "확인할 만한 출처를 찾지 못했어요";
     details = "<p>공개 자료만으로는 결론을 내리기 어려워요. 원문이나 작성 날짜를 물어볼 수 있어요.</p>";
   } else if (result.status === "perspectives") {
-    const viewpoints = sources.filter(source => source.kind === "perspective").map(factSourceLink).filter(Boolean);
-    const otherLinks = sources.filter(source => source.kind !== "perspective").map(factSourceLink).join("");
-    const facts = result.summary && otherLinks ? `<div class="fact-conclusion"><b>확인된 사실</b><p>${esc(result.summary)}</p></div>` : "";
-    const issue = result.issue && viewpoints.length ? `<div class="fact-conclusion"><b>의견이 갈리는 지점</b><p>${esc(result.issue)}</p></div>` : "";
-    const evidence = otherLinks ? `<div class="fact-evidence"><h3>${facts ? "사실 확인 자료" : "관련 자료"}</h3><div class="fact-sources">${otherLinks}</div></div>` : "";
-    const views = viewpoints.length ? `<div class="fact-sources">${viewpoints.join("")}</div>` : "";
+    const viewpoints = sources.filter(source => source.kind === "perspective" && safeLink(source.url));
+    const hasFactSource = sources.some(source => source.kind !== "perspective" && safeLink(source.url));
+    const facts = result.summary && hasFactSource ? `<b>확인된 사실</b><p>${esc(result.summary)}</p>` : "";
+    const issue = result.issue && viewpoints.length ? `<b>의견이 갈리는 지점</b><p>${esc(result.issue)}</p>` : "";
+    const summary = facts || issue ? `<div class="fact-conclusion">${facts}${issue}</div>` : "";
     const limited = viewpoints.length < 2 ? "<p>서로 다른 관점을 비교할 자료는 충분히 찾지 못했어요.</p>" : "";
-    heading = "정책의 사실과 쟁점";
-    details = `${facts}${issue}<div class="fact-evidence"><h3>관점과 근거</h3>${views}${limited}</div>${evidence}`;
+    heading = "관련 출처를 찾았어요";
+    details = `${summary}${limited}<div class="fact-sources">${sourceLinks}</div>`;
   } else {
     const limited = result.status === "limited";
     heading = needsCheck ? "원문과 다른 부분이 있어요" : limited ? "확인할 수 있는 정보가 제한적이에요" : "관련 출처를 찾았어요";
     const conclusion = result.summary ? `<div class="fact-conclusion"><b>${limited ? "확인된 범위" : "출처로 확인한 결론"}</b><p>${esc(result.summary)}</p></div>` : "";
     details = `${conclusion}<div class="fact-sources">${sourceLinks}</div>`;
   }
-  const exampleLabel = result.example === true ? '<p class="fact-example-label">공개 자료로 구성한 시연 예시</p>' : "";
-  return `<div class="ai-check info fact-finding ${exampleLabel ? "fact-finding-example" : ""} ${needsCheck && sourceLinks ? "needs-check" : ""}">${exampleLabel}<h2>${heading}</h2>${details}<button onclick="closePopup()">닫기</button></div>`;
+  const exampleLabel = result.example === true ? '<p class="fact-example-label">시연 예시 · 공개 자료 기반</p>' : "";
+  return `<div class="ai-check info fact-finding ${exampleLabel ? "fact-finding-example" : ""} ${needsCheck && sourceLinks ? "needs-check" : ""}"><h2>${heading}</h2>${details}${exampleLabel}<button onclick="closePopup()">닫기</button></div>`;
 }
 function openFactFinding(id) {
   const result = cachedFactFinding(id);

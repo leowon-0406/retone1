@@ -26,8 +26,10 @@ async function main() {
   };
   await vm.runInContext('openCupDepositExample()', context);
   const sample = dom.window.document.querySelector('.fact-finding-example');
-  assert.ok(sample.textContent.includes('공개 자료로 구성한 시연 예시'));
+  assert.equal(sample.querySelector('h2').textContent, '관련 출처를 찾았어요');
+  assert.ok(sample.textContent.includes('시연 예시 · 공개 자료 기반'));
   assert.ok(sample.textContent.includes('확인된 사실') && sample.textContent.includes('의견이 갈리는 지점'));
+  assert.equal(sample.querySelectorAll('.fact-conclusion').length, 1);
   assert.equal(sample.querySelectorAll('a[href^="https://"]').length, 3);
   vm.runInContext('closePopup()', context);
 
@@ -142,7 +144,7 @@ async function main() {
     const discussion = factFindingMarkup(discussionFinding);
     const incompleteDiscussion = factFindingMarkup({...discussionFinding,summary:'',sources:discussionFinding.sources.slice(0,2)});
     factFindings[publishedClaim.id] = discussionFinding;
-    const separatesPerspectives = discussion.includes('확인된 사실') && discussion.includes('의견이 갈리는 지점') && discussion.includes('관점과 근거') && discussion.includes('예산위 의견') && discussion.includes('사실 확인 자료') && !messageView(publishedClaim).includes('fact-cue') && incompleteDiscussion.includes('비교할 자료는 충분히 찾지 못했어요') && !incompleteDiscussion.includes('출처로 확인한 결론');
+    const separatesPerspectives = discussion.includes('확인된 사실') && discussion.includes('의견이 갈리는 지점') && discussion.includes('시 공식 발표') && discussion.includes('예산위 의견') && !messageView(publishedClaim).includes('fact-cue') && incompleteDiscussion.includes('비교할 자료는 충분히 찾지 못했어요') && !incompleteDiscussion.includes('출처로 확인한 결론');
     factFindings[publishedClaim.id] = {...finding,status:'check'};
     const mismatchShown = messageView(publishedClaim).includes('fact-cue needs-check');
     return {draftKept,oldKept,newAdded,writes,scheduleFields,scheduleActions,localScheduleTime,loginPhoneFormat,planAlignmentVisible,alignmentDismissedInPlace,noAlignmentReplay,newAlignmentVisible,dismissalIsPrivate,friendCodeVisible,qrVisible,qrCodeParsed,exactNameSearchVisible,strongerAiDefaults,aiPanelStaysOpen,quickBeforeSend,manualFlow,settingsSelected,newestRoomFirst,messengerTyping,roomAvatarVisible,appointmentNoticeVisible,pastAppointmentVisible,otherAlignmentHidden,searchOnlyClaims,sharedFactRequest,readableFactLinks,noFalseFlag,separatesPerspectives,mismatchShown};
