@@ -16,8 +16,20 @@ async function main() {
   let source = fs.readFileSync(new URL('../public/app.js', `file://${__filename}`), 'utf8');
   const roomCss = fs.readFileSync(new URL('../public/room-updates.css', `file://${__filename}`), 'utf8');
   const authCss = fs.readFileSync(new URL('../public/auth.css', `file://${__filename}`), 'utf8');
-  source = source.replace(/\nrestoreLogin\(\);\s*$/, '\n');
+  const cupExample = JSON.parse(fs.readFileSync(new URL('../public/cup-deposit-example.json', `file://${__filename}`), 'utf8'));
+  source = source.slice(0, source.lastIndexOf('\nif (new URLSearchParams(window.location.search)'));
   vm.runInContext(source, context);
+
+  context.fetch = async url => {
+    assert.equal(url, '/cup-deposit-example.json');
+    return {ok:true, json:async()=>cupExample};
+  };
+  await vm.runInContext('openCupDepositExample()', context);
+  const sample = dom.window.document.querySelector('.fact-finding-example');
+  assert.ok(sample.textContent.includes('공개 자료로 구성한 시연 예시'));
+  assert.ok(sample.textContent.includes('확인된 사실') && sample.textContent.includes('의견이 갈리는 지점'));
+  assert.equal(sample.querySelectorAll('a[href^="https://"]').length, 3);
+  vm.runInContext('closePopup()', context);
 
   const result = await vm.runInContext(`(async()=>{
     roomId='room-1'; signedInId='me'; signedIn='나';

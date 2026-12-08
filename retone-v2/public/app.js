@@ -51,7 +51,7 @@ let factFindings = (() => {
 })();
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 8;
+const FACT_FINDING_VERSION = 9;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1972,7 +1972,8 @@ function factFindingMarkup(result) {
     const conclusion = result.summary ? `<div class="fact-conclusion"><b>${limited ? "확인된 범위" : "출처로 확인한 결론"}</b><p>${esc(result.summary)}</p></div>` : "";
     details = `${conclusion}<div class="fact-sources">${sourceLinks}</div>`;
   }
-  return `<div class="ai-check info fact-finding ${needsCheck && sourceLinks ? "needs-check" : ""}"><h2>${heading}</h2>${details}<button onclick="closePopup()">닫기</button></div>`;
+  const exampleLabel = result.example === true ? '<p class="fact-example-label">공개 자료로 구성한 시연 예시</p>' : "";
+  return `<div class="ai-check info fact-finding ${exampleLabel ? "fact-finding-example" : ""} ${needsCheck && sourceLinks ? "needs-check" : ""}">${exampleLabel}<h2>${heading}</h2>${details}<button onclick="closePopup()">닫기</button></div>`;
 }
 function openFactFinding(id) {
   const result = cachedFactFinding(id);
@@ -3131,4 +3132,22 @@ async function restoreLogin() {
   sessionStorage.removeItem("retone-v2-session");
   start();
 }
-restoreLogin();
+async function openCupDepositExample() {
+  try {
+    const response = await fetch("/cup-deposit-example.json");
+    if (!response.ok) throw new Error("example unavailable");
+    const example = await response.json();
+    app.innerHTML = `<div class="fact-example-page"><h1>일회용컵 보증금제</h1><p>${esc(example.message)}</p><button type="button" id="open-fact-example">출처 확인 예시 다시 보기</button></div>`;
+    const showExample = () => popup(factFindingMarkup(example.result));
+    document.getElementById("open-fact-example").addEventListener("click", showExample);
+    showExample();
+  } catch {
+    app.textContent = "시연 화면을 불러오지 못했어요. 새로고침해 주세요.";
+  }
+}
+
+if (new URLSearchParams(window.location.search).get("demo") === "cup-deposit") {
+  openCupDepositExample();
+} else {
+  restoreLogin();
+}

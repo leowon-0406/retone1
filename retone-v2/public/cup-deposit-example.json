@@ -1,0 +1,14 @@
+{
+  "message": "제주랑 세종에서 일회용컵 반납하면 300원을 돌려주는 제도를 시작했대. 난 이걸 전국으로 넓히면 컵을 그냥 버리는 일을 줄일 수 있을 것 같아.",
+  "result": {
+    "status": "perspectives",
+    "example": true,
+    "summary": "2022년 12월 2일 제주·세종의 대상 매장에서 일회용컵 보증금제가 시작됐어요. 컵을 반납하면 보증금 300원을 돌려주는 방식이에요.",
+    "issue": "전국으로 확대했을 때 컵 회수·재활용 효과가 얼마나 커질지, 반납 불편과 매장 부담을 어떻게 줄일지가 쟁점이에요.",
+    "sources": [
+      {"kind":"fact", "title":"제주·세종 시행과 300원 반환", "url":"https://www.korea.kr/news/policyNewsView.do?newsId=148909083"},
+      {"kind":"perspective", "title":"확대 기대 · 컵 회수와 재활용", "note":"환경부는 보증금이 컵 반납을 유도해 회수와 재활용을 늘릴 수 있다고 설명했어요.", "url":"https://www.korea.kr/news/policyNewsView.do?newsId=156527404"},
+      {"kind":"perspective", "title":"운영 우려 · 매장 부담과 형평성", "note":"일부 매장은 컵을 회수·관리해야 하는 부담과 일부 업종만 적용받는 형평성 문제를 제기했어요.", "url":"https://www.yna.co.kr/view/AKR20221202067951056"}
+    ]
+  }
+}
