@@ -128,9 +128,9 @@ async function main() {
       {url:'https://example.org/budget',title:'예산위 의견',note:'운영비를 검토해요.',kind:'perspective'}
     ]};
     const discussion = factFindingMarkup(discussionFinding);
-    const incompleteDiscussion = factFindingMarkup({...discussionFinding,sources:discussionFinding.sources.slice(0,2)});
+    const incompleteDiscussion = factFindingMarkup({...discussionFinding,summary:'',sources:discussionFinding.sources.slice(0,2)});
     factFindings[publishedClaim.id] = discussionFinding;
-    const separatesPerspectives = discussion.includes('확인된 사실') && discussion.includes('의견이 갈리는 지점') && discussion.includes('관점과 근거') && discussion.includes('예산위 의견') && discussion.includes('사실 확인 자료') && !messageView(publishedClaim).includes('fact-cue') && incompleteDiscussion.includes('비교할 자료는 충분히 찾지 못했어요');
+    const separatesPerspectives = discussion.includes('확인된 사실') && discussion.includes('의견이 갈리는 지점') && discussion.includes('관점과 근거') && discussion.includes('예산위 의견') && discussion.includes('사실 확인 자료') && !messageView(publishedClaim).includes('fact-cue') && incompleteDiscussion.includes('비교할 자료는 충분히 찾지 못했어요') && !incompleteDiscussion.includes('출처로 확인한 결론');
     factFindings[publishedClaim.id] = {...finding,status:'check'};
     const mismatchShown = messageView(publishedClaim).includes('fact-cue needs-check');
     return {draftKept,oldKept,newAdded,writes,scheduleFields,scheduleActions,localScheduleTime,loginPhoneFormat,planAlignmentVisible,alignmentDismissedInPlace,noAlignmentReplay,newAlignmentVisible,dismissalIsPrivate,friendCodeVisible,qrVisible,qrCodeParsed,exactNameSearchVisible,strongerAiDefaults,aiPanelStaysOpen,quickBeforeSend,manualFlow,settingsSelected,newestRoomFirst,messengerTyping,roomAvatarVisible,appointmentNoticeVisible,pastAppointmentVisible,otherAlignmentHidden,searchOnlyClaims,sharedFactRequest,readableFactLinks,noFalseFlag,separatesPerspectives,mismatchShown};

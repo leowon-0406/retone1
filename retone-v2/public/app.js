@@ -51,7 +51,7 @@ let factFindings = (() => {
 })();
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 7;
+const FACT_FINDING_VERSION = 8;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1959,17 +1959,17 @@ function factFindingMarkup(result) {
   } else if (result.status === "perspectives") {
     const viewpoints = sources.filter(source => source.kind === "perspective").map(factSourceLink).filter(Boolean);
     const otherLinks = sources.filter(source => source.kind !== "perspective").map(factSourceLink).join("");
-    const facts = result.summary && otherLinks ? `<section class="fact-conclusion"><b>확인된 사실</b><p>${esc(result.summary)}</p></section>` : "";
-    const issue = result.issue && viewpoints.length ? `<section class="fact-conclusion"><b>의견이 갈리는 지점</b><p>${esc(result.issue)}</p></section>` : "";
-    const evidence = otherLinks ? `<section class="fact-evidence"><h3>사실 확인 자료</h3><div class="fact-sources">${otherLinks}</div></section>` : "";
+    const facts = result.summary && otherLinks ? `<div class="fact-conclusion"><b>확인된 사실</b><p>${esc(result.summary)}</p></div>` : "";
+    const issue = result.issue && viewpoints.length ? `<div class="fact-conclusion"><b>의견이 갈리는 지점</b><p>${esc(result.issue)}</p></div>` : "";
+    const evidence = otherLinks ? `<div class="fact-evidence"><h3>${facts ? "사실 확인 자료" : "관련 자료"}</h3><div class="fact-sources">${otherLinks}</div></div>` : "";
     const views = viewpoints.length ? `<div class="fact-sources">${viewpoints.join("")}</div>` : "";
     const limited = viewpoints.length < 2 ? "<p>서로 다른 관점을 비교할 자료는 충분히 찾지 못했어요.</p>" : "";
-    heading = "쟁점과 근거를 살펴봤어요";
-    details = `${facts}${issue}<section class="fact-evidence"><h3>관점과 근거</h3>${views}${limited}</section>${evidence}`;
+    heading = "정책의 사실과 쟁점";
+    details = `${facts}${issue}<div class="fact-evidence"><h3>관점과 근거</h3>${views}${limited}</div>${evidence}`;
   } else {
     const limited = result.status === "limited";
     heading = needsCheck ? "원문과 다른 부분이 있어요" : limited ? "확인할 수 있는 정보가 제한적이에요" : "관련 출처를 찾았어요";
-    const conclusion = result.summary ? `<section class="fact-conclusion"><b>${limited ? "확인된 범위" : "출처로 확인한 결론"}</b><p>${esc(result.summary)}</p></section>` : "";
+    const conclusion = result.summary ? `<div class="fact-conclusion"><b>${limited ? "확인된 범위" : "출처로 확인한 결론"}</b><p>${esc(result.summary)}</p></div>` : "";
     details = `${conclusion}<div class="fact-sources">${sourceLinks}</div>`;
   }
   return `<div class="ai-check info fact-finding ${needsCheck && sourceLinks ? "needs-check" : ""}"><h2>${heading}</h2>${details}<button onclick="closePopup()">닫기</button></div>`;
