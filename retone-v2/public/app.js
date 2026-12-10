@@ -210,6 +210,16 @@ function activeAiIntervention() {
     ? localLevel
     : aiIntervention;
 }
+function toneSensitivity(room = roomId) {
+  const { mode, checks } = roomAiConfig(room);
+  const state = sensitivityState();
+  if (checks.tone === false || state.categories["비꼼·압박 표현"] === 0) return 0;
+  if (mode === "off" || mode === "light") return 0;
+  if (mode === "standard") return 50;
+  if (mode === "careful") return 85;
+  if (aiIntervention === "off" || state.overall === 0) return 0;
+  return Math.min(100, Math.max(0, Math.round(state.categories["비꼼·압박 표현"])));
+}
 const aiDetails = (useRoomOverride = true) => {
   const state = sensitivityState();
   const details = Object.fromEntries(
@@ -268,21 +278,20 @@ const esc = (s) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c],
   );
 const escAttr = (s) => esc(s).replace(/"/g, "&quot;");
-const AI_CACHE_VERSION = "pre-context-v1";
+const AI_CACHE_VERSION = "pre-context-v2";
 const aiContextSnapshot = () => currentRoomMessages
   .slice(-12)
   .map((message) => `${message.sender}: ${String(message.body || "").slice(0, 300)}`);
 const aiCacheKey = (text) =>
-  `${AI_CACHE_VERSION}|${signedInId}|${activeAiIntervention()}|${JSON.stringify(aiDetails())}|${aiContextSnapshot().join("\n")}|${text.trim()}`;
+  `${AI_CACHE_VERSION}|${signedInId}|${activeAiIntervention()}|${toneSensitivity()}|${JSON.stringify(aiDetails())}|${aiContextSnapshot().join("\n")}|${text.trim()}`;
 function savedAiResult(text) {
   const result = aiSavedResults[aiCacheKey(text)] || null;
   return result && (result.verdict === "PASS" || result.verdict === "WARN")
     ? result
     : null;
 }
-function rememberAiResult(text, result) {
+function rememberAiResult(key, result) {
   if (["fallback","unavailable"].includes(result?.source)) return;
-  const key = aiCacheKey(text);
   aiSavedResults[key] = { ...result, source: "saved" };
   const keys = Object.keys(aiSavedResults);
   if (keys.length > 180)
@@ -1274,7 +1283,7 @@ function renderDetailedAiSettings() {
     const [, desc, options] = aiCategories.find(([title]) => title === name);
     return `<article class="ai-category"><span><b>${name}</b><small>${desc}</small></span><div class="ai-choice-row">${options.map((option) => `<button class="${saved[name] === option ? "selected" : ""}" onclick="saveAiDetail(this,'${name}','${option}')">${option}</button>`).join("")}</div></article>`;
   };
-  root.innerHTML = `<section class="overall-sensitivity"><span>기본 AI 민감도</span><b id="overall-sensitivity-label">${sensitivityLabel(sensitivity.overall)} · ${sensitivity.overall}</b><input type="range" min="0" max="100" value="${sensitivity.overall}" style="--sensitivity:${sensitivity.overall}%" oninput="previewOverallSensitivity(this.value,this)" onchange="setOverallSensitivity(this.value)"><small>모든 채팅방의 기본값이에요. 친한 친구 방은 방 설정에서 따로 낮출 수 있어요.</small><button class="ai-connection-button" onclick="checkAiConnection()">OpenAI 연결 확인</button></section><details class="ai-advanced-settings"><summary><span><b>세부 항목 조절</b><small>필요한 항목만 열어, 내 대화 방식에 맞춰요.</small></span><i>⌄</i></summary><div class="ai-setting-intro"><b>‘그냥 보내기’ 선택도 반영해요</b><span>${esc(learningNote())}</span></div>${aiGroups.map(([title, desc, names]) => `<details class="ai-setting-group"><summary><span><b>${title}</b><small>${desc}</small></span><i>⌄</i></summary><div class="ai-category-list">${names.map(card).join("")}</div></details>`).join("")}</details>`;
+  root.innerHTML = `<section class="overall-sensitivity"><span>기본 AI 민감도</span><b id="overall-sensitivity-label">${sensitivityLabel(sensitivity.overall)} · ${sensitivity.overall}</b><input type="range" min="0" max="100" value="${sensitivity.overall}" style="--sensitivity:${sensitivity.overall}%" oninput="previewOverallSensitivity(this.value,this)" onchange="setOverallSensitivity(this.value)"><small>숫자가 높을수록 말투 경고 기준이 낮아져요. 채팅방마다 다르게 정할 수 있어요.</small><button class="ai-connection-button" onclick="checkAiConnection()">OpenAI 연결 확인</button></section><details class="ai-advanced-settings"><summary><span><b>세부 항목 조절</b><small>필요한 항목만 열어, 내 대화 방식에 맞춰요.</small></span><i>⌄</i></summary><div class="ai-setting-intro"><b>‘그냥 보내기’ 선택도 반영해요</b><span>${esc(learningNote())}</span></div>${aiGroups.map(([title, desc, names]) => `<details class="ai-setting-group"><summary><span><b>${title}</b><small>${desc}</small></span><i>⌄</i></summary><div class="ai-category-list">${names.map(card).join("")}</div></details>`).join("")}</details>`;
   const advanced = root.querySelector(".ai-advanced-settings");
   if (advanced) advanced.open = keepAdvancedOpen;
   root.querySelectorAll(".ai-setting-group").forEach((group) => {
@@ -1597,13 +1606,13 @@ function openContextToneFinding(id) {
   popup(`<div class="ai-check warn context-tone-result"><span>전송 후 맥락 확인</span><h2>앞 대화와 함께 보면 이렇게 들릴 수도 있어요</h2>${evidence}<p class="ai-suggestion">${esc(message.ai_suggestion)}</p><small>이미 전송된 메시지를 막거나 판단하지 않고, 다음 대화에 참고할 수 있는 제안이에요.</small><button onclick="closePopup()">확인</button></div>`);
 }
 async function queueContextToneCheck(room, messageId) {
-  const toneEnabled = activeAiIntervention() !== "off" && aiDetails()["비꼼·압박 표현"] !== "끄기";
+  const sensitivity = toneSensitivity(room);
   const alignmentEnabled = activeAiIntervention() !== "off" && aiDetails()["말맞춤 카드"] !== "끄기";
-  if (!messageId || contextChecksInFlight.has(messageId) || (!toneEnabled && !alignmentEnabled)) return;
+  if (!messageId || contextChecksInFlight.has(messageId) || (!sensitivity && !alignmentEnabled)) return;
   contextChecksInFlight.add(messageId);
   if (roomId === room) setAiStatus("보낸 문장을 앞 대화와 함께 확인 중", true);
   try {
-    const result = await api(`/api/rooms/${room}/messages/${messageId}`, {method:"POST"});
+    const result = await api(`/api/rooms/${room}/messages/${messageId}?tone_sensitivity=${sensitivity}`, {method:"POST"});
     const message = currentRoomMessages.find((item) => item.id === messageId);
     if (message) {
       message.ai_verdict = result.verdict;
@@ -2063,16 +2072,18 @@ function queueAiCheck(value) {
     setAiStatus("");
     return;
   }
+  const key = aiCacheKey(text);
   const saved = savedAiResult(text);
   if (saved) {
-    aiPrefetch = { text, result: saved, promise: null, timer: null };
+    aiPrefetch = { text, key, result: saved, promise: null, timer: null };
     setAiStatus("이전 확인 결과 사용");
     return;
   }
-  if (aiPrefetch.text === text && (aiPrefetch.result || aiPrefetch.promise))
+  if (aiPrefetch.key === key && (aiPrefetch.result || aiPrefetch.promise))
     return;
   aiPrefetch = {
     text,
+    key,
     result: null,
     promise: null,
     // Do not call the service for every letter. One pre-check after a natural
@@ -2082,34 +2093,39 @@ function queueAiCheck(value) {
   setAiStatus("");
 }
 async function runAiCheck(text) {
-  if (aiPrefetch.text !== text) return;
+  const slot = aiPrefetch;
+  const key = aiCacheKey(text);
+  if (slot.text !== text || (slot.key && slot.key !== key)) return;
+  slot.key = key;
   setAiStatus("AI 확인 중", true);
   const request = api("/api/ai/check", {
     method: "POST",
     body: JSON.stringify({
       text,
       ai_intervention: activeAiIntervention(),
+      tone_sensitivity: toneSensitivity(),
       details: aiDetails(),
       phase: "pre_send",
       context: aiContextSnapshot(),
     }),
   });
-  aiPrefetch.promise = request;
+  slot.promise = request;
   try {
     const result = await request;
-    rememberAiResult(text, result);
-    if (aiPrefetch.text === text) {
-      aiPrefetch.result = result;
-      aiPrefetch.promise = null;
+    rememberAiResult(key, result);
+    slot.result = result;
+    if (aiPrefetch === slot && aiCacheKey(text) === key) {
       setAiStatus(
         result.source === "cache" ? "저장된 확인 결과 사용" : "AI 확인 완료",
       );
     }
+    return result;
   } catch {
-    if (aiPrefetch.text === text) {
-      aiPrefetch.promise = null;
+    if (aiPrefetch === slot && aiCacheKey(text) === key) {
       setAiStatus("AI 연결을 확인해주세요");
     }
+  } finally {
+    slot.promise = null;
   }
 }
 async function checkForSend(body) {
@@ -2117,12 +2133,13 @@ async function checkForSend(body) {
     return { verdict: "PASS", info: { level: "none" } };
   const saved = savedAiResult(body);
   if (saved) return saved;
-  if (aiPrefetch.text === body && aiPrefetch.result) return aiPrefetch.result;
-  if (aiPrefetch.text === body && aiPrefetch.promise) return aiPrefetch.promise;
+  const key = aiCacheKey(body);
+  if (aiPrefetch.key === key && aiPrefetch.result) return aiPrefetch.result;
+  if (aiPrefetch.key === key && aiPrefetch.promise) return aiPrefetch.promise;
   clearTimeout(aiPrefetch.timer);
-  aiPrefetch = { text: body, result: null, promise: null, timer: null };
+  aiPrefetch = { text: body, key, result: null, promise: null, timer: null };
   return runAiCheck(body).then(
-    () => aiPrefetch.result || { verdict: "PASS", source: "unavailable", info: { level: "none" } },
+    (result) => result || { verdict: "PASS", source: "unavailable", info: { level: "none" } },
   );
 }
 function addPendingBubble(body) {
@@ -2813,7 +2830,7 @@ function renderSignupWizard() {
   if (draft.step === 0)
     content = `<h2>먼저 계정을 만들어요</h2><p>친구들과 안전하게 대화하기 위한 기본 정보예요.</p><label>이름<input id="signup-name" value="${escAttr(draft.name)}" placeholder="이름을 입력해주세요"></label><label>전화번호<input id="signup-phone" value="${escAttr(formatPhoneNumber(draft.phone))}" inputmode="numeric" maxlength="13" autocomplete="tel" oninput="checkSignupPhone()" placeholder="010-1234-5678"><small id="signup-phone-status" class="field-status">010-1234-5678 형식으로 입력해주세요.</small></label><label>비밀번호${passwordField("signup-password", "비밀번호를 입력해주세요", `value="${escAttr(draft.password)}" autocomplete="new-password" oninput="checkPasswordRequirements()"`)}</label><label>비밀번호 다시 입력${passwordField("signup-password-confirm", "비밀번호를 한 번 더 입력해주세요", `value="${escAttr(draft.passwordConfirm || "")}" autocomplete="new-password" oninput="checkPasswordRequirements()"`)}</label><ul class="password-requirements"><li id="password-length">○ 6자 이상</li><li id="password-letter">○ 영어 1자 이상</li><li id="password-special">○ 특수문자 1자 이상</li><li id="password-match">○ 비밀번호를 다시 입력해주세요</li></ul>`;
   else if (draft.step === 1)
-    content = `<h2>AI가 얼마나 도울까요?</h2><p>처음에는 보통(50)에서 시작해요. 이후 ‘그냥 보내기’ 선택 패턴을 보고 AI가 세부 민감도를 조절하며, 설정에서 언제든 바꿀 수 있어요.</p><section class="signup-sensitivity"><div><span>AI 민감도</span><b id="signup-sensitivity-label">${sensitivityLabel(draft.sensitivity)} · ${draft.sensitivity}</b></div><input type="range" min="0" max="100" value="${draft.sensitivity}" style="--sensitivity:${draft.sensitivity}%" oninput="previewSignupSensitivity(this.value,this)" onchange="setSignupSensitivity(this.value)"><small>낮을수록 필요한 순간에만, 높을수록 더 세심하게 제안해요.</small></section>`;
+    content = `<h2>AI가 얼마나 도울까요?</h2><p>처음에는 보통(50)에서 시작해요. 이후 ‘그냥 보내기’ 선택 패턴을 보고 AI가 세부 민감도를 조절하며, 설정에서 언제든 바꿀 수 있어요.</p><section class="signup-sensitivity"><div><span>AI 민감도</span><b id="signup-sensitivity-label">${sensitivityLabel(draft.sensitivity)} · ${draft.sensitivity}</b></div><input type="range" min="0" max="100" value="${draft.sensitivity}" style="--sensitivity:${draft.sensitivity}%" oninput="previewSignupSensitivity(this.value,this)" onchange="setSignupSensitivity(this.value)"><small>0은 검사를 끄고, 숫자가 높을수록 말투 경고 기준이 낮아져요.</small></section>`;
   else
     content = `<h2>마지막 확인이에요</h2><p>Re:Tone은 판단하거나 차단하지 않고, 선택한 범위에서만 대화를 돕습니다.</p><button type="button" class="ai-policy-link" onclick="showAiPolicy()">AI가 개입하는 이유와 사용 범위 보기</button><label class="consent"><input id="signup-consent" type="checkbox" ${draft.consent ? "checked" : ""}> AI 사용 안내를 읽었고, 선택한 범위의 점검에 동의해요.</label><p class="auth-hint">AI 끄기를 선택한 경우에는 동의 없이도 가입할 수 있어요.</p>`;
   const back = draft.step

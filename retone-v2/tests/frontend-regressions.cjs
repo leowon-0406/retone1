@@ -184,6 +184,54 @@ async function main() {
   assert.equal(result.appointmentNoticeVisible, true);
   assert.equal(result.pastAppointmentVisible, true);
   assert.equal(result.otherAlignmentHidden, true);
+  const sensitivityCheck = await vm.runInContext(`(async()=>{
+    const apiBefore = api;
+    const previousSettings = sensitivityState();
+    const previousMode = aiIntervention;
+    const text = '계속 재촉하는 것처럼 들릴 수도 있어';
+    const requests = [];
+    let completeFirstCheck;
+    api = async (url, options) => {
+      if (url === '/api/ai/check') {
+        const sensitivity = JSON.parse(options.body).tone_sensitivity;
+        requests.push(sensitivity);
+        if (sensitivity === 55) return new Promise(resolve => {completeFirstCheck = resolve;});
+        return {verdict:'WARN',source:'ai'};
+      }
+      if (url.includes('?tone_sensitivity=')) return {requestedUrl:url,verdict:'PASS'};
+      if (options.method === 'PATCH') return {};
+      throw new Error('Unexpected sensitivity request');
+    };
+    try {
+      await setOverallSensitivity(55);
+      const firstCheck = checkForSend(text);
+      await setOverallSensitivity(56);
+      const second = await checkForSend(text);
+      completeFirstCheck({verdict:'PASS',source:'ai'});
+      const first = await firstCheck;
+      const reused = await checkForSend(text);
+      let contextUrl;
+      api = async url => {contextUrl = url; return {verdict:'PASS'};};
+      await queueContextToneCheck(roomId, 'sensitivity-message');
+      saveRoomAiConfig({mode:'light',checks:{}});
+      const light = toneSensitivity();
+      saveRoomAiConfig({mode:'careful',checks:{tone:false}});
+      const disabled = toneSensitivity();
+      saveRoomAiConfig({mode:'inherit',checks:{}});
+      return {requests, first:first.verdict,second:second.verdict,reused:reused.verdict,contextUrl,light,disabled};
+    } finally {
+      aiIntervention = previousMode;
+      saveSensitivity(previousSettings);
+      api = apiBefore;
+    }
+  })()`, context);
+  assert.deepEqual(Array.from(sensitivityCheck.requests), [55, 56]);
+  assert.equal(sensitivityCheck.first, 'PASS');
+  assert.equal(sensitivityCheck.second, 'WARN');
+  assert.equal(sensitivityCheck.reused, 'WARN');
+  assert.match(sensitivityCheck.contextUrl, /[?]tone_sensitivity=56$/);
+  assert.equal(sensitivityCheck.light, 0);
+  assert.equal(sensitivityCheck.disabled, 0);
   const agreementChecks = await vm.runInContext(`(async()=>{
     const draft = '내가 쓰던 내용';
     document.body.innerHTML = '<div id="appointment-notice-slot"></div><div id="agreements-slot"></div><input id="text" value="'+draft+'"><span id="ai-status"></span>';

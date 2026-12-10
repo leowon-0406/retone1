@@ -167,6 +167,7 @@ ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS fact_result JSONB;
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS ai_trigger TEXT;
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS ai_context_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE retone_v2.ai_cache ADD COLUMN IF NOT EXISTS warning_trigger TEXT;
+ALTER TABLE retone_v2.ai_cache ADD COLUMN IF NOT EXISTS tone_score SMALLINT CHECK (tone_score BETWEEN 0 AND 100);
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_hint BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_kind TEXT;
 ALTER TABLE retone_v2.messages ADD COLUMN IF NOT EXISTS alignment_summary TEXT;
