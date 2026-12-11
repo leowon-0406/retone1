@@ -232,6 +232,32 @@ async function main() {
   assert.match(sensitivityCheck.contextUrl, /[?]tone_sensitivity=56$/);
   assert.equal(sensitivityCheck.light, 0);
   assert.equal(sensitivityCheck.disabled, 0);
+  const warningKind = vm.runInContext(`(()=>{
+    const previousPending = pendingSend;
+    const originalSend = sendApproved;
+    let sends = 0;
+    const info = {level:'check',note:'지원금 발표 원문을 확인해 보세요.',queries:['정부 지원금']};
+    sendApproved = () => { sends += 1; };
+    try {
+      pendingSend = {body:'아니 미친 어쩌라는 거야 우리 다 이미 왔잖아'};
+      showCheckResult({verdict:'WARN',trigger:'미친 어쩌라는',source:'dictionary',info});
+      const tone = document.querySelector('.ai-check')?.textContent;
+      closePopup();
+      showCheckResult({verdict:'PASS',source:'cache',info:{level:'none',queries:[]}});
+      pendingSend = {body:'정부가 올해 지원금 확정안을 발표했대'};
+      showCheckResult({verdict:'PASS',source:'ai',info});
+      const source = document.querySelector('.ai-check h2')?.textContent;
+      closePopup();
+      return {tone,source,sends};
+    } finally {
+      sendApproved = originalSend;
+      pendingSend = previousPending;
+    }
+  })()`, context);
+  assert.match(warningKind.tone, /AI로 표현 바꾸기/);
+  assert.doesNotMatch(warningKind.tone, /출처를 함께/);
+  assert.equal(warningKind.source, '출처를 함께 적어볼까요?');
+  assert.equal(warningKind.sends, 1);
   const agreementChecks = await vm.runInContext(`(async()=>{
     const draft = '내가 쓰던 내용';
     document.body.innerHTML = '<div id="appointment-notice-slot"></div><div id="agreements-slot"></div><input id="text" value="'+draft+'"><span id="ai-status"></span>';

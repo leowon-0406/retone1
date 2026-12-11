@@ -278,7 +278,7 @@ const esc = (s) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c],
   );
 const escAttr = (s) => esc(s).replace(/"/g, "&quot;");
-const AI_CACHE_VERSION = "pre-context-v2";
+const AI_CACHE_VERSION = "pre-context-v3";
 const aiContextSnapshot = () => currentRoomMessages
   .slice(-12)
   .map((message) => `${message.sender}: ${String(message.body || "").slice(0, 300)}`);
