@@ -52,6 +52,7 @@ let factFindings = (() => {
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
 const FACT_FINDING_VERSION = 9;
+const BASKETBALL_EXAMPLE_MESSAGE = "야 근데 농구 처음 할 때 축구공으로 했대";
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1523,12 +1524,14 @@ function saveFactFindings() {
     localStorage.setItem("retone-citations-v5", JSON.stringify(factFindings));
   } catch {}
 }
-function cachedFactFinding(id) {
+function cachedFactFinding(id, body) {
   const finding = factFindings[id];
-  return finding?.version === FACT_FINDING_VERSION && !finding.example && finding.expires_at > Date.now() ? finding : null;
+  if (finding?.version !== FACT_FINDING_VERSION || finding.example || !(finding.expires_at > Date.now())) return null;
+  const normalizedBody = body?.trimEnd().replace(/[.!?…。！？]+$/, "").trim().replace(/\s+/g, " ");
+  return normalizedBody === BASKETBALL_EXAMPLE_MESSAGE ? null : finding;
 }
-function requestFactFinding(id) {
-  const cached = cachedFactFinding(id);
+function requestFactFinding(id, body) {
+  const cached = cachedFactFinding(id, body);
   if (cached) return Promise.resolve(cached);
   if (factChecksInFlight.has(id)) return factChecksInFlight.get(id);
   const request = api("/api/ai/fact-check", {
@@ -1552,9 +1555,9 @@ async function queueFactChecks(messages) {
     .slice(-3);
   for (const message of candidates) {
     if (roomId !== message.room_id || activeAiIntervention() === "off" || aiDetails()["출처 확인 제안"] === "끄기") return;
-    if (cachedFactFinding(message.id) || factChecksInFlight.has(message.id)) continue;
+    if (cachedFactFinding(message.id, message.body) || factChecksInFlight.has(message.id)) continue;
     try {
-      const result = await requestFactFinding(message.id);
+      const result = await requestFactFinding(message.id, message.body);
       if (roomId === message.room_id && result.status === "check") refreshFactCue(message);
     } catch {
       // 연결 실패는 조용히 넘기며, 사용자가 다시 눌러 확인할 수 있게 둡니다.
@@ -1566,7 +1569,7 @@ function refreshFactCue(message) {
   if (node) node.outerHTML=view(message);
 }
 function view(m) {
-  const finding = m.mine ? null : cachedFactFinding(m.id);
+  const finding = m.mine ? null : cachedFactFinding(m.id, m.body);
   const factCue =
     finding?.status === "check" && activeAiIntervention() !== "off" && aiDetails()["출처 확인 제안"] !== "끄기"
       ? `<button class="fact-cue needs-check" title="원문과 다른 부분 보기" onpointerdown="event.stopPropagation()" onclick="event.stopPropagation();openFactFinding('${m.id}')">ⓘ<span>출처</span></button>`
@@ -1939,7 +1942,7 @@ function openAlignmentCard(id) {
 function inspectMessage(id) {
   const message = currentRoomMessages.find(item => item.id === id && !item.mine);
   if (!message?.body?.trim()) return;
-  const finding = cachedFactFinding(id);
+  const finding = cachedFactFinding(id, message.body);
   if (finding) return popup(factFindingMarkup(finding));
   popup(
     `<div class="ai-check info fact-finding"><h2>이 메시지의 출처를 찾아볼까요?</h2><blockquote>${esc(message.body)}</blockquote><p>관련 원문을 찾아 무엇을 말하는지 보여줘요.</p><button id="fact-check-start" onclick="factCheckPending(this, '${escAttr(id)}')">출처 찾아보기</button><small id="fact-check-status" role="status"></small></div>`,
@@ -1984,9 +1987,7 @@ function factFindingMarkup(result) {
   return `<div class="ai-check info fact-finding ${exampleLabel ? "fact-finding-example" : ""} ${needsCheck && sourceLinks ? "needs-check" : ""}"><h2>${heading}</h2>${details}${exampleLabel}<button onclick="closePopup()">닫기</button></div>`;
 }
 function openFactFinding(id) {
-  const result = cachedFactFinding(id);
-  if (result) popup(factFindingMarkup(result));
-  else inspectMessage(id);
+  inspectMessage(id);
 }
 async function factCheckPending(button, id) {
   const modal = button.closest(".modal");
@@ -1996,8 +1997,8 @@ async function factCheckPending(button, id) {
   button.disabled = true;
   button.innerHTML = `<span class="thinking-loader" aria-hidden="true"><i></i><i></i><i></i></span>출처를 찾고 있어요`;
   try {
-    const result = await requestFactFinding(id);
     const message = currentRoomMessages.find(item => item.id === id);
+    const result = await requestFactFinding(id, message?.body);
     if (message && result.status === "check") refreshFactCue(message);
     if (!modal.isConnected) return;
     if (result.status === "unavailable") {
@@ -2469,19 +2470,20 @@ async function inviteFriends() {
     const existing = new Set(memberIds);
     const users = relations.friends.filter((user) => !existing.has(user.id));
     popup(
-      `<div class="invite-friends-card"><span>친구 초대</span><h2>함께할 친구를 골라요</h2><p>이미 이 채팅방에 있는 친구는 목록에 표시하지 않아요.</p><div class="invite-list">${users.length ? users.map((user) => `<label><input type="checkbox" class="invite-user" value="${user.id}"> <b>${esc(user.name)}</b></label>`).join("") : "<small>초대할 수 있는 친구가 없어요. 이미 모두 참여 중이거나 친구를 먼저 추가해주세요.</small>"}</div>${users.length ? '<button onclick="confirmInviteFriends()">선택한 친구 초대</button>' : '<button class="quiet" onclick="closePopup()">확인</button>'}</div>`,
+      `<div class="invite-friends-card"><span>친구 초대</span><h2>함께할 친구를 골라요</h2><p>이미 이 채팅방에 있는 친구는 목록에 표시하지 않아요.</p><div class="invite-list">${users.length ? users.map((user) => `<label><input type="checkbox" class="invite-user" value="${user.id}"> <b>${esc(user.name)}</b></label>`).join("") : "<small>초대할 수 있는 친구가 없어요. 이미 모두 참여 중이거나 친구를 먼저 추가해주세요.</small>"}</div>${users.length ? '<button onclick="confirmInviteFriends(this)">선택한 친구 초대</button>' : '<button class="quiet" onclick="closePopup()">확인</button>'}</div>`,
     );
   } catch {
     alert("친구 목록을 불러오지 못했어요. 잠시 후 다시 시도해주세요.");
   }
 }
-async function confirmInviteFriends() {
+async function confirmInviteFriends(button) {
   const inviteeIds = selectedInvitees();
   if (!inviteeIds.length) return alert("초대할 친구를 한 명 이상 골라 주세요.");
   const room = data.rooms.find((item) => item.id === roomId);
   if (room && !room.is_group && room.members === 2) {
     pendingRoomInvitees = inviteeIds;
-    popup(`<div class="invite-friends-card"><span>단체 채팅 만들기</span><h2>새 단톡방 이름을 정해요</h2><p>개인 채팅에 친구를 더하면 기존 1:1 대화는 그대로 두고 새 단체 채팅방을 만들어요.</p><input id="converted-room-name" maxlength="50" placeholder="예: 우리 셋 모임"><button onclick="createGroupFromDirect()">단체 채팅 만들기</button><button class="quiet" onclick="closePopup()">취소</button></div>`);
+    button.closest(".modal").remove();
+    popup(`<div class="invite-friends-card"><span>단체 채팅 만들기</span><h2>새 단톡방 이름을 정해요</h2><p>개인 채팅에 친구를 더하면 기존 1:1 대화는 그대로 두고 새 단체 채팅방을 만들어요.</p><input id="converted-room-name" maxlength="50" placeholder="예: 우리 셋 모임"><button onclick="createGroupFromDirect(this)">단체 채팅 만들기</button><button class="quiet" onclick="closePopup()">취소</button></div>`);
     return;
   }
   await addFriendsToCurrentRoom(inviteeIds);
@@ -2499,20 +2501,31 @@ async function addFriendsToCurrentRoom(inviteeIds) {
     alert(error.status === 409 ? "현재 초대할 수 없는 사람이 선택되어 있어요. 초대할 사람을 다시 골라주세요." : "친구를 초대하지 못했어요. 친구 상태와 채팅방 참여 상태를 다시 확인해주세요.");
   }
 }
-async function createGroupFromDirect() {
-  const name=document.querySelector("#converted-room-name")?.value.trim();
+async function createGroupFromDirect(button) {
+  const modal = button.closest(".modal");
+  if (!modal || button.disabled) return;
+  const name = modal.querySelector("#converted-room-name").value.trim();
   if (!name) return alert("단체 채팅방 이름을 입력해주세요.");
-  const currentMembers=await api(`/api/rooms/${roomId}/members`);
-  const inviteeIds=[...new Set([...currentMembers.filter(id=>id!==signedInId),...pendingRoomInvitees])];
+  const selectedFriends = pendingRoomInvitees;
+  button.disabled = true;
+  let room;
   try {
-    const room=await api("/api/rooms",{method:"POST",body:JSON.stringify({name,creator_id:signedInId,invitee_ids:inviteeIds,direct:false})});
-    pendingRoomInvitees=[];
-    data=await api(`/api/bootstrap?user_id=${encodeURIComponent(signedInId)}`);
-    closePopup();
-    openRoom(room.id);
+    const currentMembers = await api(`/api/rooms/${roomId}/members`);
+    const inviteeIds = [...new Set([...currentMembers.filter(id => id !== signedInId), ...selectedFriends])];
+    room = await api("/api/rooms", {
+      method: "POST",
+      body: JSON.stringify({ name, creator_id: signedInId, invitee_ids: inviteeIds, direct: false }),
+    });
   } catch {
+    button.disabled = false;
     alert("단체 채팅방을 만들지 못했어요. 친구 관계를 확인해주세요.");
+    return;
   }
+  if (!data.rooms.some(existing => existing.id === room.id)) data.rooms.push(room);
+  if (!modal.isConnected) return;
+  pendingRoomInvitees = [];
+  modal.remove();
+  await openRoom(room.id);
 }
 async function saveRoom() {
   const name = document.querySelector("#roomName").value.trim();

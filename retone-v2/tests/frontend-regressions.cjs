@@ -17,6 +17,7 @@ async function main() {
   const roomCss = fs.readFileSync(new URL('../public/room-updates.css', `file://${__filename}`), 'utf8');
   const authCss = fs.readFileSync(new URL('../public/auth.css', `file://${__filename}`), 'utf8');
   const cupExample = JSON.parse(fs.readFileSync(new URL('../public/cup-deposit-example.json', `file://${__filename}`), 'utf8'));
+  context.basketballExample = JSON.parse(fs.readFileSync(new URL('../public/basketball-example.json', `file://${__filename}`), 'utf8'));
   source = source.slice(0, source.lastIndexOf('\nif (new URLSearchParams(window.location.search)'));
   vm.runInContext(source, context);
 
@@ -32,6 +33,75 @@ async function main() {
   assert.equal(sample.querySelectorAll('.fact-conclusion').length, 1);
   assert.equal(sample.querySelectorAll('a[href^="https://"]').length, 3);
   vm.runInContext('closePopup()', context);
+
+  const basketball = await vm.runInContext(`(async () => {
+    const previousApi = api;
+    const previousMessages = currentRoomMessages;
+    const id = 'basketball-example';
+    let request;
+    try {
+      factFindings[id] = {version: FACT_FINDING_VERSION, status: 'limited', expires_at: Date.now() + 60000};
+      currentRoomMessages = [{id, mine: false, body: basketballExample.message + '!'}];
+      api = async (url, options) => {
+        request = {url, method: options.method, body: JSON.parse(options.body)};
+        return {...basketballExample.result, version: FACT_FINDING_VERSION};
+      };
+      inspectMessage(id);
+      const button = document.querySelector('#fact-check-start');
+      await factCheckPending(button, id);
+      return request;
+    } finally {
+      delete factFindings[id];
+      currentRoomMessages = previousMessages;
+      api = previousApi;
+    }
+  })()`, context);
+  assert.equal(basketball.url, '/api/ai/fact-check');
+  assert.equal(basketball.method, 'POST');
+  assert.equal(basketball.body.message_id, 'basketball-example');
+  const basketballResult = dom.window.document.querySelector('.fact-finding-example');
+  assert.match(basketballResult.querySelector('.fact-conclusion').textContent, /출처로 확인한 결론.*축구공/);
+  assert.ok(basketballResult.querySelector('a[href="https://springfield.edu/about/birthplace-of-basketball"]'));
+  assert.match(basketballResult.textContent, /시연 예시 · 공개 자료 기반/);
+  vm.runInContext('closePopup()', context);
+
+  const groupCreation = await vm.runInContext(`(async () => {
+    const previousState = {api, data, openRoom, roomId, signedInId};
+    roomId = 'direct-room';
+    signedInId = 'me';
+    data = {rooms: [{id: roomId, is_group: false, members: 2}]};
+    const requests = [];
+    let opened;
+    try {
+      api = async (url, options) => {
+        if (url.startsWith('/api/friends')) return {friends: [{id: 'third', name: '친구'}]};
+        if (url === '/api/rooms/direct-room/members') return ['me', 'peer'];
+        if (url === '/api/rooms' && options?.method === 'POST') {
+          requests.push(JSON.parse(options.body));
+          return {id: 'group-room', is_group: true, members: 3};
+        }
+        throw new Error(url);
+      };
+      openRoom = async id => { opened = id; };
+      await inviteFriends();
+      document.querySelector('.invite-user').checked = true;
+      await confirmInviteFriends(document.querySelector('.invite-friends-card button'));
+      const modalCountBeforeCreate = document.querySelectorAll('.modal').length;
+      document.querySelector('#converted-room-name').value = '우리 셋 모임';
+      const create = document.querySelector('.invite-friends-card button');
+      await Promise.all([createGroupFromDirect(create), createGroupFromDirect(create)]);
+      return {modalCountBeforeCreate, modalCountAfterCreate: document.querySelectorAll('.modal').length, opened, requests, roomIds: data.rooms.map(room => room.id)};
+    } finally {
+      ({api, data, openRoom, roomId, signedInId} = previousState);
+    }
+  })()`, context);
+  assert.equal(groupCreation.modalCountBeforeCreate, 1);
+  assert.equal(groupCreation.modalCountAfterCreate, 0);
+  assert.equal(groupCreation.opened, 'group-room');
+  assert.deepEqual(Array.from(groupCreation.roomIds), ['direct-room', 'group-room']);
+  assert.equal(groupCreation.requests.length, 1);
+  assert.equal(groupCreation.requests[0].direct, false);
+  assert.deepEqual(Array.from(groupCreation.requests[0].invitee_ids), ['peer', 'third']);
 
   const result = await vm.runInContext(`(async()=>{
     roomId='room-1'; signedInId='me'; signedIn='나';
