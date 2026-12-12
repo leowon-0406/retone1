@@ -51,8 +51,7 @@ let factFindings = (() => {
 })();
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 9;
-const BASKETBALL_EXAMPLE_MESSAGE = "야 근데 농구 처음 할 때 축구공으로 했대";
+const FACT_FINDING_VERSION = 10;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1524,14 +1523,14 @@ function saveFactFindings() {
     localStorage.setItem("retone-citations-v5", JSON.stringify(factFindings));
   } catch {}
 }
-function cachedFactFinding(id, body) {
+function cachedFactFinding(id) {
   const finding = factFindings[id];
-  if (finding?.version !== FACT_FINDING_VERSION || finding.example || !(finding.expires_at > Date.now())) return null;
-  const normalizedBody = body?.trimEnd().replace(/[.!?…。！？]+$/, "").trim().replace(/\s+/g, " ");
-  return normalizedBody === BASKETBALL_EXAMPLE_MESSAGE ? null : finding;
+  if (!finding || finding.example || !(finding.expires_at > Date.now())) return null;
+  if (finding.version === FACT_FINDING_VERSION) return finding;
+  return finding.version === 9 && (finding.status !== "limited" || finding.summary) ? finding : null;
 }
-function requestFactFinding(id, body) {
-  const cached = cachedFactFinding(id, body);
+function requestFactFinding(id) {
+  const cached = cachedFactFinding(id);
   if (cached) return Promise.resolve(cached);
   if (factChecksInFlight.has(id)) return factChecksInFlight.get(id);
   const request = api("/api/ai/fact-check", {
@@ -1555,9 +1554,9 @@ async function queueFactChecks(messages) {
     .slice(-3);
   for (const message of candidates) {
     if (roomId !== message.room_id || activeAiIntervention() === "off" || aiDetails()["출처 확인 제안"] === "끄기") return;
-    if (cachedFactFinding(message.id, message.body) || factChecksInFlight.has(message.id)) continue;
+    if (cachedFactFinding(message.id) || factChecksInFlight.has(message.id)) continue;
     try {
-      const result = await requestFactFinding(message.id, message.body);
+      const result = await requestFactFinding(message.id);
       if (roomId === message.room_id && result.status === "check") refreshFactCue(message);
     } catch {
       // 연결 실패는 조용히 넘기며, 사용자가 다시 눌러 확인할 수 있게 둡니다.
@@ -1569,7 +1568,7 @@ function refreshFactCue(message) {
   if (node) node.outerHTML=view(message);
 }
 function view(m) {
-  const finding = m.mine ? null : cachedFactFinding(m.id, m.body);
+  const finding = m.mine ? null : cachedFactFinding(m.id);
   const factCue =
     finding?.status === "check" && activeAiIntervention() !== "off" && aiDetails()["출처 확인 제안"] !== "끄기"
       ? `<button class="fact-cue needs-check" title="원문과 다른 부분 보기" onpointerdown="event.stopPropagation()" onclick="event.stopPropagation();openFactFinding('${m.id}')">ⓘ<span>출처</span></button>`
@@ -1942,7 +1941,7 @@ function openAlignmentCard(id) {
 function inspectMessage(id) {
   const message = currentRoomMessages.find(item => item.id === id && !item.mine);
   if (!message?.body?.trim()) return;
-  const finding = cachedFactFinding(id, message.body);
+  const finding = cachedFactFinding(id);
   if (finding) return popup(factFindingMarkup(finding));
   popup(
     `<div class="ai-check info fact-finding"><h2>이 메시지의 출처를 찾아볼까요?</h2><blockquote>${esc(message.body)}</blockquote><p>관련 원문을 찾아 무엇을 말하는지 보여줘요.</p><button id="fact-check-start" onclick="factCheckPending(this, '${escAttr(id)}')">출처 찾아보기</button><small id="fact-check-status" role="status"></small></div>`,
@@ -1997,8 +1996,8 @@ async function factCheckPending(button, id) {
   button.disabled = true;
   button.innerHTML = `<span class="thinking-loader" aria-hidden="true"><i></i><i></i><i></i></span>출처를 찾고 있어요`;
   try {
+    const result = await requestFactFinding(id);
     const message = currentRoomMessages.find(item => item.id === id);
-    const result = await requestFactFinding(id, message?.body);
     if (message && result.status === "check") refreshFactCue(message);
     if (!modal.isConnected) return;
     if (result.status === "unavailable") {

@@ -17,7 +17,6 @@ async function main() {
   const roomCss = fs.readFileSync(new URL('../public/room-updates.css', `file://${__filename}`), 'utf8');
   const authCss = fs.readFileSync(new URL('../public/auth.css', `file://${__filename}`), 'utf8');
   const cupExample = JSON.parse(fs.readFileSync(new URL('../public/cup-deposit-example.json', `file://${__filename}`), 'utf8'));
-  context.basketballExample = JSON.parse(fs.readFileSync(new URL('../public/basketball-example.json', `file://${__filename}`), 'utf8'));
   source = source.slice(0, source.lastIndexOf('\nif (new URLSearchParams(window.location.search)'));
   vm.runInContext(source, context);
 
@@ -37,14 +36,18 @@ async function main() {
   const basketball = await vm.runInContext(`(async () => {
     const previousApi = api;
     const previousMessages = currentRoomMessages;
-    const id = 'basketball-example';
+    const id = 'basketball-claim';
     let request;
     try {
-      factFindings[id] = {version: FACT_FINDING_VERSION, status: 'limited', expires_at: Date.now() + 60000};
-      currentRoomMessages = [{id, mine: false, body: basketballExample.message + '!'}];
+      factFindings[id] = {version: 9, status: 'limited', expires_at: Date.now() + 60000};
+      currentRoomMessages = [{id, mine: false, body: '야 근데 농구 처음 할 때 축구공으로 했대!'}];
       api = async (url, options) => {
         request = {url, method: options.method, body: JSON.parse(options.body)};
-        return {...basketballExample.result, version: FACT_FINDING_VERSION};
+        return {
+          version: FACT_FINDING_VERSION, status: 'clear', summary: '첫 농구 경기는 축구공으로 열렸어요.',
+          sources: [{title: '스프링필드 칼리지', url: 'https://springfield.edu/about/birthplace-of-basketball'}],
+          expires_at: Date.now() + 60000
+        };
       };
       inspectMessage(id);
       const button = document.querySelector('#fact-check-start');
@@ -58,11 +61,11 @@ async function main() {
   })()`, context);
   assert.equal(basketball.url, '/api/ai/fact-check');
   assert.equal(basketball.method, 'POST');
-  assert.equal(basketball.body.message_id, 'basketball-example');
-  const basketballResult = dom.window.document.querySelector('.fact-finding-example');
+  assert.equal(basketball.body.message_id, 'basketball-claim');
+  const basketballResult = dom.window.document.querySelector('.fact-finding');
   assert.match(basketballResult.querySelector('.fact-conclusion').textContent, /출처로 확인한 결론.*축구공/);
   assert.ok(basketballResult.querySelector('a[href="https://springfield.edu/about/birthplace-of-basketball"]'));
-  assert.match(basketballResult.textContent, /시연 예시 · 공개 자료 기반/);
+  assert.equal(basketballResult.querySelector('.fact-example-label'), null);
   vm.runInContext('closePopup()', context);
 
   const groupCreation = await vm.runInContext(`(async () => {
