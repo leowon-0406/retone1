@@ -197,7 +197,6 @@
 .modal > section:has(> .fact-finding) { max-height: calc(100dvh - 36px); overflow: auto; }
 .fact-example-page { width: min(650px, 100%); margin: 0 auto; padding: 32px 24px; }
 .fact-example-page button { padding: 10px 14px; border-radius: 10px; }
-.fact-finding > .fact-example-label { margin: 8px 0 0; color: var(--muted); font-size: 10px; }
 
 .agreement-pins { display: grid; gap: 6px; max-height: 140px; overflow-y: auto; }
 .agreement-revision-note ul { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }

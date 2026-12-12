@@ -16,21 +16,31 @@ async function main() {
   let source = fs.readFileSync(new URL('../public/app.js', `file://${__filename}`), 'utf8');
   const roomCss = fs.readFileSync(new URL('../public/room-updates.css', `file://${__filename}`), 'utf8');
   const authCss = fs.readFileSync(new URL('../public/auth.css', `file://${__filename}`), 'utf8');
-  const cupExample = JSON.parse(fs.readFileSync(new URL('../public/cup-deposit-example.json', `file://${__filename}`), 'utf8'));
   source = source.slice(0, source.lastIndexOf('\nif (new URLSearchParams(window.location.search)'));
   vm.runInContext(source, context);
 
   context.fetch = async url => {
-    assert.equal(url, '/cup-deposit-example.json');
-    return {ok:true, json:async()=>cupExample};
+    assert.equal(url, '/api/ai/cup-deposit-briefing');
+    return {ok:true, json:async()=>({
+      message:'일회용컵 보증금제를 전국으로 확대하면 어때?',
+      result:{
+        status:'perspectives',
+        summary:'제주와 세종에서 컵을 반납하면 300원을 돌려주는 제도를 시작했어요.',
+        issue:'컵 회수 확대에 대한 기대와 적용 대상의 형평성에 대한 우려가 있어요.',
+        sources:[
+          {kind:'fact',url:'https://example.org/start'},
+          {kind:'perspective',url:'https://example.org/returns'},
+          {kind:'perspective',url:'https://example.org/concerns'}
+        ]
+      }
+    })};
   };
-  await vm.runInContext('openCupDepositExample()', context);
-  const sample = dom.window.document.querySelector('.fact-finding-example');
-  assert.equal(sample.querySelector('h2').textContent, '관련 출처를 찾았어요');
-  assert.ok(sample.textContent.includes('시연 예시 · 공개 자료 기반'));
-  assert.ok(sample.textContent.includes('확인된 사실') && sample.textContent.includes('의견이 갈리는 지점'));
-  assert.equal(sample.querySelectorAll('.fact-conclusion').length, 1);
-  assert.equal(sample.querySelectorAll('a[href^="https://"]').length, 3);
+  await vm.runInContext('openCupDepositBriefing()', context);
+  const briefing = dom.window.document.querySelector('.fact-finding');
+  assert.equal(briefing.querySelector('h2').textContent, '관련 출처를 찾았어요');
+  assert.doesNotMatch(briefing.textContent, /시연 예시/);
+  assert.deepEqual(Array.from(briefing.querySelectorAll('.fact-conclusion b'), label=>label.textContent), ['확인된 사실', '의견이 갈리는 지점']);
+  assert.equal(briefing.querySelectorAll('a[href^="https://"]').length, 3);
   vm.runInContext('closePopup()', context);
 
   const basketball = await vm.runInContext(`(async () => {

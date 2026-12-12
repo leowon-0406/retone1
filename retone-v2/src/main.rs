@@ -3591,6 +3591,7 @@ async fn main() {
         .route("/api/ai/check", post(guarded_ai_check))
         .route("/api/ai/status", get(ai_connection_status))
         .route("/api/ai/fact-check", post(sources::fact_check))
+        .route("/api/ai/cup-deposit-briefing", get(sources::cup_deposit::public_briefing))
         .route("/api/ai/rewrite", post(guarded_ai_rewrite))
         .route(
             "/api/ai/conversation-analysis",
