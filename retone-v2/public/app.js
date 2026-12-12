@@ -51,7 +51,7 @@ let factFindings = (() => {
 })();
 const factChecksInFlight = new Map();
 const contextChecksInFlight = new Set();
-const FACT_FINDING_VERSION = 14;
+const FACT_FINDING_VERSION = 15;
 const aiCategoryDefaults = {
   "강한 공격 표현": "강한 표현만",
   "비꼼·압박 표현": "균형 있게",
@@ -1527,10 +1527,10 @@ function cachedFactFinding(id) {
   const finding = factFindings[id];
   if (!finding || finding.example || !(finding.expires_at > Date.now())) return null;
   if (finding.version === FACT_FINDING_VERSION) return finding;
-  const previousVersion = [9, 10, 11, 12, 13].includes(finding.version);
+  const previousVersion = [9, 10, 11, 12, 13, 14].includes(finding.version);
   const incomplete = finding.status === "no_evidence"
     || (finding.status === "limited" && !finding.summary)
-    || (finding.status === "perspectives" && (finding.version === 12 || !finding.summary || !finding.issue));
+    || (finding.status === "perspectives" && ([12, 14].includes(finding.version) || !finding.summary || !finding.issue));
   return previousVersion && !incomplete ? finding : null;
 }
 function requestFactFinding(id) {
